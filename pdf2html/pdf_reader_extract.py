@@ -280,14 +280,15 @@ def extract_article(data, language='en', table_report=None, title=None, structur
             try:
                 tagged, tag_findings = tagged_article_tables(source_page, page, blocks)
                 resolved, extra_findings = resolve_article_tables(source_page, page, blocks, tagged)
-                tables, findings = extract_tables(page, blocks, line_html,
-                                                 [t['bbox'] for t in tagged + resolved])
                 resolved = tagged + resolved
+                removed_lines = {key for table in resolved for key in table['consumed']}
+                tables, findings = extract_tables(page, blocks, line_html,
+                                                  [t['bbox'] for t in resolved], reserved_lines=removed_lines)
                 extra_findings = tag_findings + extra_findings
             finally:
                 source_page.close()
-            removed_lines = {key for table in resolved for key in table['consumed']}
-            fallback_boxes = [t['bbox'] for t in tables]
+            for table in tables:
+                removed_lines.update(table.pop('consumed'))
             tables.extend(dict(bbox=t['bbox'], table_html=t['html']) for t in resolved)
             resolved_captions = {f['caption'] for f in extra_findings if 'caption' in f}
             findings = [f for f in findings if not (
@@ -299,10 +300,8 @@ def extract_article(data, language='en', table_report=None, title=None, structur
                 table_report.extend(dict(item, page=number) for item in findings)
             kept = []
             for block in blocks:
-                if block.get('table_caption_consumed'):
-                    continue
                 if 'lines' in block:
-                    lines = [line for line in block['lines'] if id(line) not in removed_lines and not any(contains(box, line['bbox']) for box in fallback_boxes)]
+                    lines = [line for line in block['lines'] if id(line) not in removed_lines]
                     if lines:
                         kept.append(dict(block, lines=lines))
                 else:

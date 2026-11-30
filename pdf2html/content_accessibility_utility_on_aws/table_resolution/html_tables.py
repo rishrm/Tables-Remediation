@@ -2,7 +2,7 @@
 from html import escape
 from bisect import bisect_right
 
-from pdfplumber.utils import extract_text
+from pdfplumber.utils import extract_text, extract_words
 
 from .header_policy import inferred_header_rows
 
@@ -18,6 +18,8 @@ def assign_characters(table, characters):
                     raise ValueError('Multiple cells occupy the same grid position.')
                 slots[row, column] = cell
     left, top, right, bottom = table['bbox']
+    owned_chars = []
+    owner_by_char = {}
     for char in characters:
         if not char.get('text'):
             continue
@@ -35,8 +37,15 @@ def assign_characters(table, characters):
         if char['text'].strip() and (x0 < a - 1 or y0 < b - 1 or x1 > c + 1 or y1 > d + 1):
             raise ValueError('A detected cell boundary crosses a character. Review the source table.')
         groups[cell['id']].append(char)
+        owned_chars.append(char)
+        owner_by_char[id(char)] = cell['id']
     if not any(char['text'].strip() for chars in groups.values() for char in chars):
         raise ValueError('This table has no usable PDF text layer. A transcription is needed.')
+    # A divider can fall between two glyphs in one word. Check touching glyphs
+    # with a tight rounding tolerance so nearby, separately spaced fields survive.
+    for word in extract_words(owned_chars, return_chars=True, x_tolerance=0.1, y_tolerance=0.1):
+        if len({owner_by_char[id(char)] for char in word['chars']}) > 1:
+            raise ValueError('A detected cell boundary splits a word. Review the source table.')
     return groups
 
 
