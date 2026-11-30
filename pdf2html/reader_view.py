@@ -220,6 +220,8 @@ def render_reader(path, title, pdf_path=None):
     for i, table in enumerate(article.find_all('table'), 1):
         wrapper = out.new_tag('div', attrs={'class': 'reader-table', 'role': 'region', 'aria-label': f'Table {i}', 'tabindex': '0'})
         table.wrap(wrapper)
+    # Include article IDs when checking header targets against the whole document.
+    layout.append(article)
     normalize_section_headings(article)
     polish_document(out, article, source_urls(pdf_path))
     add_document_links(out, article)
@@ -227,7 +229,6 @@ def render_reader(path, title, pdf_path=None):
     if headings:
         header.insert_after(section_navigation(out, headings))
     annotate_image_gaps(out, article)
-    layout.append(article)
     carry_continuation_headers(out)
     script = out.new_tag('script'); script.string = READER_SCRIPT; out.body.append(script)
     path.write_text(str(out), encoding='utf-8')

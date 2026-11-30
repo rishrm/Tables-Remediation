@@ -8,18 +8,19 @@ import pymupdf
 from reader_view import render_reader
 from pdf_reader_extract import extract_article
 from test_headerless_fixture import FIXTURE, ROWS
+from content_accessibility_utility_on_aws.table_resolution.continuation import carry_continuation_headers
 from content_accessibility_utility_on_aws.remediate.remediation_strategies.table_detection import preprocess_tables
 from content_accessibility_utility_on_aws.remediate.remediation_strategies.table_remediation import remediate_table_missing_headers, remediate_table_missing_thead
 from content_accessibility_utility_on_aws.remediate.remediation_strategies.table_remediation_direct import ensure_table_structure
 
 
-def continuation_pdf(number=1, repeat=False, bold_data=False):
+def continuation_pdf(number=1, repeat=False, bold_data=False, first_value="Third"):
     with pymupdf.open() as doc:
         for i in range(2):
             page = doc.new_page()
             caption = 'Table 1. Measurements' if i == 0 else f'Table {number} (continued). Measurements'
             page.insert_text((40, 86), caption)
-            records = [('Gene-A','First'),('Gene-B','Second')] if i == 0 else [('Gene-C','Third'),('Gene-D','Fourth')]
+            records = [('Gene-A','First'),('Gene-B','Second')] if i == 0 else [('Gene-C',first_value),('Gene-D','Fourth')]
             if i == 0 or repeat:
                 records.insert(0, ('Gene','Value'))
             for x in [40,160,320]:
@@ -49,7 +50,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual([[c.text for c in r.select('td')] for r in table.select('tr')], ROWS)
 
     def test_verified_continuations(self):
-        for repeat,bold_data in [(False,False),(False,True),(True,False)]:
+        for repeat,bold_data in [(False,False),(False,True),(True,False),(True,True)]:
             with self.subTest(repeat=repeat,bold_data=bold_data):
                 table=rendered(continuation_pdf(repeat=repeat,bold_data=bold_data)).select('table')[1]
                 self.assertEqual([c.text for c in table.select('thead th')], ['Gene','Value'])
@@ -58,6 +59,36 @@ class EvidenceTests(unittest.TestCase):
                                  [['Gene-C','Third'],['Gene-D','Fourth']])
                 cell=rows[0].td
                 self.assertEqual([table.find(id=k).text for k in cell['headers']],['Value','Gene-C'])
+
+    def test_bold_header_like_record_keeps_both_values_and_correct_links(self):
+        pdf = continuation_pdf(bold_data=True, first_value='High expression')
+        # Exercise the case that formerly bypassed continuation matching: both
+        # data cells are initially considered headings on their own page.
+        provisional = BeautifulSoup(extract_article(pdf), 'html.parser').select('table')[1]
+        self.assertEqual([h.text for h in provisional.select('thead th')], ['Gene-C', 'High expression'])
+        soup = rendered(pdf)
+        table = soup.select('table')[1]
+        self.assertEqual([h.text for h in table.select('thead th')], ['Gene', 'Value'])
+        self.assertEqual(table['data-reader-continued-headers'], 'carried')
+        rows = table.select('tbody tr')
+        self.assertEqual([[c.text for c in r.find_all(['td','th'])] for r in rows],
+                         [['Gene-C','High expression'], ['Gene-D','Fourth']])
+        for row in rows:
+            self.assertEqual(row.th.get('scope'), 'row')
+            self.assertEqual([table.find('th', id=key).text for key in row.td['headers']],
+                             ['Value', row.th.text])
+        original = str(table)
+        carry_continuation_headers(soup)
+        self.assertEqual(str(table), original)
+
+    def test_explicit_target_head_survives_even_if_labels_differ(self):
+        soup = BeautifulSoup(extract_article(continuation_pdf(bold_data=True, first_value='High expression')),
+                             'html.parser')
+        target = soup.select('table')[1]
+        del target.thead['data-local-inferred']
+        original = str(target)
+        carry_continuation_headers(soup)
+        self.assertEqual(str(target), original)
 
     def test_different_table_number_does_not_inherit(self):
         table=rendered(continuation_pdf(number=2,bold_data=True)).select('table')[1]

@@ -70,7 +70,7 @@ def extract_tables(page, blocks, render_line, exclude=()):
             index, block = min(nearby, key=lambda pair: box[1] - pair[1]['bbox'][3])
             used_captions.add(index)
             caption = '<caption>' + ' '.join(render_line(l) for l in block['lines']) + '</caption>'
-        html = '<table>' + caption + '<thead><tr>' + ''.join(
+        html = '<table>' + caption + '<thead data-local-inferred=""><tr>' + ''.join(
             '<th scope="col">' + value + '</th>' for value in cell_rows[0]) + '</tr></thead><tbody>'
         html += ''.join('<tr>' + ''.join('<td>' + value + '</td>' for value in row) + '</tr>' for row in cell_rows[1:])
         html += '</tbody></table>'

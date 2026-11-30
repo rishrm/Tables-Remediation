@@ -77,7 +77,7 @@ def _assign_id(cell, base, ids):
 
 
 def _carry(soup, source, target, page_number, number, ids):
-    if target.find("thead") or target.find("table") or source.find("table"):
+    if target.find("table") or source.find("table"):
         return
     columns = _simple_col_headers(source)
     if not columns:
@@ -87,10 +87,37 @@ def _carry(soup, source, target, page_number, number, ids):
     after = _ordinary_rows(target, width)
     if not before or not after:
         return
+    # A local font/label guess is provisional. Once the continuation is
+    # identified, compare that guess to the preceding page before dropping a
+    # physical record from the body. Explicit PDF/HTML headings take priority.
+    prior_labels = [_text(c).casefold() for c in columns]
+    existing_head = target.find('thead', recursive=False)
+    displaced_ids = {}
+    if existing_head is not None:
+        if not existing_head.has_attr('data-local-inferred'):
+            return
+        inferred = _simple_col_headers(target)
+        if len(inferred) != width or [_text(c).casefold() for c in inferred] == prior_labels:
+            return
+        # Keep each original value, inline element and fragment ID. References
+        # made to its old column role will be retargeted to the copied header.
+        displaced_ids = {cell['id']: col for col, cell in enumerate(inferred) if cell.get('id')}
+        record = inferred[0].parent.extract()
+        existing_head.decompose()
+        for cell in inferred:
+            cell.name = 'td'
+            cell.attrs.pop('scope', None)
+        body = target.find('tbody', recursive=False)
+        if body.find('th', scope='rowgroup') is not None:
+            first_body = soup.new_tag('tbody')
+            body.insert_before(first_body)
+            body = first_body
+        body.insert(0, record)
+        after.insert(0, inferred)
     first = after[0]
-    repeated = (target.get("data-local-table") != "tagged"
+    repeated = (existing_head is None and target.get("data-local-table") != "tagged"
                 and first[0].parent is _rows(target)[0]
-                and [_text(c).casefold() for c in first] == [_text(c).casefold() for c in columns])
+                and [_text(c).casefold() for c in first] == prior_labels)
     if repeated and len(after) == 1:
         return
 
@@ -115,6 +142,13 @@ def _carry(soup, source, target, page_number, number, ids):
         label["scope"] = "col"
         label.attrs.pop("headers", None)
         _assign_id(label, f"{prefix}-col{c+1}", ids)
+    if displaced_ids:
+        for cell in target.select('tbody [headers]'):
+            refs = cell['headers']
+            if isinstance(refs, str):
+                refs = refs.split()
+            cell['headers'] = [labels[displaced_ids[ref]]['id'] if ref in displaced_ids else ref
+                               for ref in refs]
     # Continue a consistently used row-label role, unless authored tags specify data cells.
     row_labels = (target.get("data-local-table") != "tagged" and
                   all(cells[0].get("scope") == "row" for cells in before))

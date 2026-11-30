@@ -7,6 +7,7 @@ Table accessibility remediation strategies.
 This module provides remediation strategies for table-related accessibility issues.
 """
 
+from content_accessibility_utility_on_aws.table_resolution.header_links import link_scoped_headers
 from typing import Dict, Any, Optional, Tuple
 from bs4 import BeautifulSoup, Tag
 import re
@@ -134,85 +135,12 @@ def get_table_from_issue(soup: BeautifulSoup, issue: Dict[str, Any]) -> Optional
 def remediate_table_headers_id(
     soup: BeautifulSoup, issue: Dict[str, Any], *args
 ) -> Optional[str]:
-    """
-    Remediate tables with missing header IDs by adding IDs to headers and linking cells.
-
-    Args:
-        soup: The BeautifulSoup object representing the HTML document
-        issue: The accessibility issue to remediate
-
-    Returns:
-        A message describing the remediation, or None if no remediation was performed
-    """
-    logger.debug(f"Remediating missing header IDs in table")
+    """Link data cells to their own logical row, column and row-group headers."""
     table = get_table_from_issue(soup, issue)
-    if not table:
-        logger.warning("Could not find table element for remediation")
+    if table is None or table.get("data-local-header-status") == "unconfirmed":
         return None
-
-    # Find all header cells
-    headers = table.find_all("th")
-    if not headers:
-        logger.warning("Table has no header cells to add IDs to")
-        return None
-
-    # Add IDs to all headers
-    modified = False
-    for i, th in enumerate(headers):
-        if not th.get("id"):
-            # Create a unique ID based on text content or position
-            if th.get_text(strip=True):
-                id_text = th.get_text(strip=True).lower()
-                # Remove non-alphanumeric characters and replace spaces with hyphens
-                id_text = "".join(c if c.isalnum() else "-" for c in id_text)
-                # Ensure it starts with a letter
-                if not id_text or not id_text[0].isalpha():
-                    id_text = f"header-{i+1}"
-                th["id"] = f"th-{id_text[:20]}"  # Limit length
-            else:
-                th["id"] = f"th-{i+1}"
-            modified = True
-
-    # Link data cells to headers
-    headers_with_ids = [th for th in headers if th.get("id")]
-    if headers_with_ids:
-        # Get header positions
-        header_map = {}
-
-        # Map header positions by row and column
-        for th in headers_with_ids:
-            # Find parent row and index within row
-            parent_row = th.parent
-            if parent_row and parent_row.name == "tr":
-                row_index = (
-                    list(parent_row.parent.find_all("tr")).index(parent_row)
-                    if parent_row.parent
-                    else 0
-                )
-                cell_index = list(parent_row.find_all(["th", "td"])).index(th)
-                header_map[(row_index, cell_index)] = th.get("id")
-
-        # Apply headers attribute to data cells
-        for row_idx, tr in enumerate(table.find_all("tr")):
-            for col_idx, td in enumerate(tr.find_all("td")):
-                headers_for_cell = []
-
-                # Column headers are in row 0
-                if (0, col_idx) in header_map:
-                    headers_for_cell.append(header_map[(0, col_idx)])
-
-                # Row headers are in column 0
-                if (row_idx, 0) in header_map:
-                    headers_for_cell.append(header_map[(row_idx, 0)])
-
-                # Add headers attribute if we found relevant headers
-                if headers_for_cell:
-                    td["headers"] = " ".join(headers_for_cell)
-                    modified = True
-
-    if modified:
-        return "Added IDs to table headers and linked data cells with headers attribute"
-
+    if link_scoped_headers(soup, table):
+        return "Linked data cells to their logical table headers"
     return None
 
 

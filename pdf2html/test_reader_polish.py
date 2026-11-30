@@ -27,6 +27,35 @@ class PolishTests(unittest.TestCase):
                 self.assertEqual(soup.h1.text, title)
                 self.assertIn(catalog, soup.select_one('.reader-publication-info').text)
 
+    def test_final_reader_links_scoped_rows_without_prior_remediation(self):
+        from reader_view import render_reader
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'article.html'
+            path.write_text('<article><p id="th-r2-c1">Intro</p><a href="#score">Definition</a>'
+                            '<table><thead><tr><th scope="col">Name</th>'
+                            '<th id="score" scope="col">Score</th></tr></thead><tbody>'
+                            '<tr><th scope="row">Alice</th><td>42</td></tr>'
+                            '<tr><th scope="row">Bob</th><td>71</td></tr></tbody></table></article>',
+                            encoding='utf-8')
+            render_reader(path, 'Scores')
+            final = BeautifulSoup(path.read_text(encoding='utf-8'), 'html.parser')
+        ids = [tag['id'] for tag in final.select('[id]')]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(final.find(id='score').text, 'Score')
+        for row, label in zip(final.select('tbody tr'), ('Alice', 'Bob')):
+            self.assertEqual([final.find(id=k).text for k in row.td['headers']], ['Score', label])
+
+    def test_sparse_authored_row_header_remains_in_its_data_row(self):
+        s = BeautifulSoup('<article><table><tbody>'
+                          '<tr><th id="control" scope="row">Control</th><td></td></tr>'
+                          '<tr><th scope="row">Treated</th><td>12</td></tr>'
+                          '</tbody></table></article>', 'html.parser')
+        polish_document(s, s.article)
+        self.assertIsNone(s.table.thead)
+        self.assertEqual(s.find(id='control').get('scope'), 'row')
+        for row in s.select('tbody tr'):
+            self.assertEqual(row.td['headers'], [row.th['id']])
+
     def test_grouped_table_and_idempotence(self):
         s = BeautifulSoup('<article><p>Table 1. Actual caption</p><table><caption>Wrong title</caption>'
             '<thead><tr><td></td><th colspan="2">Bare</th><th colspan="2">Augmented</th></tr></thead>'

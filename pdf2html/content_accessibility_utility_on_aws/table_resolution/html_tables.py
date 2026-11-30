@@ -46,7 +46,8 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     values = {key: extract_text(chars, x_tolerance_ratio=0.15, y_tolerance=3) or ''
               for key, chars in groups.items()}
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
-    if header_rows is None:
+    infer_headers = header_rows is None
+    if infer_headers:
         header_rows = inferred_header_rows(cells, values, groups)
     if not 0 <= header_rows < table['row_count']:
         raise ValueError('The selected header count must leave at least one body row.')
@@ -68,7 +69,7 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     result = [f'<div class="table-scroll" style="overflow-x:auto" role="region" tabindex="0" aria-labelledby="{prefix}-title">',
               f'<table {status}><caption id="{prefix}-title">{label} · {table["column_count"]} columns</caption>']
     if header_rows:
-        result.append('<thead>')
+        result.append('<thead data-local-inferred="">' if infer_headers else '<thead>')
     else:
         result.append('<tbody>')
     section_starts = {c['row'] for c in sections}

@@ -87,7 +87,7 @@ def ruled_tables(page):
             values=[[plain(cell) for cell in row] for row in rows]
             if len({id(w) for row in rows for cell in row for w in cell})!=len(body):
                 raise ValueError('Source words were not assigned exactly once.')
-            html='<table data-local-table="ruled"><caption>'+escape(caption)+'</caption><thead><tr>'
+            html='<table data-local-table="ruled"><caption>'+escape(caption)+'</caption><thead data-local-inferred=""><tr>'
             html+=''.join('<th scope="col">'+escape(label)+'</th>' for label in labels)+'</tr></thead><tbody>'
             for row in values:
                 html+='<tr><th scope="row">'+escape(row[0])+'</th>'+''.join('<td>'+escape(cell)+'</td>' for cell in row[1:])+'</tr>'

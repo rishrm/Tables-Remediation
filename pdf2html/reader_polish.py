@@ -3,6 +3,8 @@ import re
 from collections import Counter
 from urllib.parse import urlsplit
 
+from content_accessibility_utility_on_aws.table_resolution.header_links import link_scoped_headers
+
 
 def source_urls(pdf_path):
     if not pdf_path:
@@ -76,7 +78,8 @@ def repair_links(soup, article, urls):
 
 
 def repair_tables(soup, article):
-    used = {tag['id'] for tag in soup.select('[id]')}
+    counts = Counter(tag['id'] for tag in soup.select('[id]'))
+    used = set(counts)
     def unique(base):
         candidate = base
         while candidate in used:
@@ -104,6 +107,12 @@ def repair_tables(soup, article):
             table.insert(0, table.caption.extract())
         if table.has_attr('data-reader-headers-repaired') or table.get('data-local-header-status') == 'unconfirmed':
             continue
+        if table.select_one('th[scope="row"], th[scope="rowgroup"]'):
+            # A sparsely populated record may contain only a row header and empty cells.
+            # Honor its declared axis, including when prior remediation did no work.
+            if link_scoped_headers(soup, table) is None:
+                table['data-reader-table-review'] = 'ambiguous scoped headers'
+            continue
         rows = [r for r in table.find_all('tr') if r.find_parent('table') is table]
         # Do not infer complex rowspans or nested tables. Preserve and flag them.
         if table.find('table') or any(int(c.get('rowspan', 1)) != 1 for c in table.find_all(['td', 'th'])):
@@ -129,7 +138,8 @@ def repair_tables(soup, article):
             for cell in row.find_all(['td', 'th'], recursive=False):
                 span = int(cell.get('colspan', 1))
                 if cell.name == 'th':
-                    cell['id'] = unique(f'reader-table-{index}-head-{row_number}-{column}')
+                    if counts.get(cell.get('id')) != 1:
+                        cell['id'] = unique(f'reader-table-{index}-head-{row_number}-{column}')
                     # Explicit headers encode grouped spans; scope is only used
                     # on individual columns to avoid asserting nonexistent colgroups.
                     cell.attrs.pop('scope', None)
@@ -159,7 +169,9 @@ def repair_tables(soup, article):
             if row_labels:
                 cells[0].name = 'th'
                 cells[0]['scope'] = 'row'
-                row_id = unique(f'reader-table-{index}-row-{row_number}')
+                row_id = cells[0].get('id')
+                if counts.get(row_id) != 1:
+                    row_id = unique(f'reader-table-{index}-row-{row_number}')
                 cells[0]['id'] = row_id
             for column, cell in enumerate(cells):
                 headers = associations[column] + ([row_id] if row_id and column else [])
