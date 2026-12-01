@@ -26,7 +26,7 @@ STATEMENTS = (
 )
 
 
-def survey_pdf(invalid_reference=None, first_statement_ops=None):
+def survey_pdf(invalid_reference=None, first_statement_ops=None, *, caption_in_table=False):
     """Build actual marked content and a parent tree. Cells have no printed grid."""
     with pymupdf.open() as doc:
         page = doc.new_page()
@@ -56,9 +56,9 @@ def survey_pdf(invalid_reference=None, first_statement_ops=None):
         article = element("Document", root)
         before = element("P", article)
         marked_text(before, 50, 720, BEFORE)
-        caption = element("Caption", article)
-        marked_text(caption, 50, 690, CAPTION)
         table = element("Table", article)
+        caption = element("Caption", table if caption_in_table else article)
+        marked_text(caption, 50, 690, CAPTION)
         rows = []
         for i, statement in enumerate(STATEMENTS):
             row = element("TR", table)
@@ -75,10 +75,10 @@ def survey_pdf(invalid_reference=None, first_statement_ops=None):
                 reference = qid if invalid_reference == "duplicate" else 9999
             marked_text(value_text, 135, y, statement, reference,
                         text_ops=first_statement_ops if i == 0 else None)
-        children(table, rows)
+        children(table, [caption, *rows] if caption_in_table else rows)
         after = element("P", article)
         marked_text(after, 50, 510, AFTER)
-        children(article, [before, caption, table, after])
+        children(article, [before, table, after] if caption_in_table else [before, caption, table, after])
         owner_refs = " ".join(f"{ref} 0 R" for ref in owners)
         doc.update_object(parent_tree, f"<< /Nums [0 [{owner_refs}]] >>")
         doc.update_object(root, f"<< /Type /StructTreeRoot /K [{article} 0 R] /ParentTree {parent_tree} 0 R >>")

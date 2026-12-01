@@ -1,10 +1,48 @@
-"""Read local PDF cell text with its inline superscripts and subscripts."""
+"""Read local PDF cell text with its scripts and overprinted accents."""
 from bisect import bisect_left, bisect_right
 from html import escape
 from itertools import groupby
 
 from pdfplumber.utils import extract_text, extract_words
 from pdfplumber.utils.text import WordExtractor
+
+
+# PDF fonts sometimes paint a spacing accent over a letter or digit. The
+# combining forms retain the same mark while attaching it to its base in HTML.
+OVERBARS = {'¯': '\u0304', '‾': '\u0305'}
+
+
+def fold_overbars(chars):
+    """Combine a raised overbar with the single glyph directly beneath it."""
+    marks = [c for c in chars if c['text'] in OVERBARS and c['upright']]
+    if not marks:
+        return chars, set()
+    bases = [c for c in chars if c['upright'] and len(c['text']) == 1 and c['text'].isalnum()]
+    bases.sort(key=lambda c: (c['x0'] + c['x1']) / 2)
+    centers = [(c['x0'] + c['x1']) / 2 for c in bases]
+    accents, attached = {}, set()
+    for mark in marks:
+        width = mark['x1'] - mark['x0']
+        if width <= 0:
+            continue
+        candidates = []
+        for base in bases[bisect_left(centers, mark['x0']):bisect_right(centers, mark['x1'])]:
+            size = base['size']
+            overlap = min(base['x1'], mark['x1']) - max(base['x0'], mark['x0'])
+            if (.8 * size <= mark['size'] <= 1.2 * size
+                    and .12 * size <= base['bottom'] - mark['bottom'] <= .6 * size
+                    and overlap > .5 * max(width, base['x1'] - base['x0'])):
+                candidates.append(base)
+        if not candidates:
+            continue
+        if len(candidates) != 1 or id(candidates[0]) in accents:
+            raise ValueError('An overprinted accent has ambiguous glyph ownership. Review the source table.')
+        accents[id(candidates[0])] = OVERBARS[mark['text']]
+        attached.add(id(mark))
+    if not attached:
+        return chars, attached
+    return [dict(c, text=c['text'] + accents[id(c)]) if id(c) in accents else c
+            for c in chars if id(c) not in attached], attached
 
 
 def _attached_scripts(chars):

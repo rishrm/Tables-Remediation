@@ -3,8 +3,8 @@ from bisect import bisect_right
 
 from pdfplumber.utils import extract_words
 
-from .cell_text import render_cell
-from .header_policy import inferred_header_rows
+from .cell_text import OVERBARS, fold_overbars, render_cell
+from .header_policy import inferred_header_rows, validate_printed_header
 
 
 def assign_characters(table, characters):
@@ -18,6 +18,7 @@ def assign_characters(table, characters):
                     raise ValueError('Multiple cells occupy the same grid position.')
                 slots[row, column] = cell
     left, top, right, bottom = table['bbox']
+    overhanging_marks = set()
     owned_chars = []
     owner_by_char = {}
     for char in characters:
@@ -35,7 +36,13 @@ def assign_characters(table, characters):
             raise ValueError('Text crosses the outside boundary or has ambiguous cell ownership.')
         a, b, c, d = cell['bbox']
         if char['text'].strip() and (x0 < a - 1 or y0 < b - 1 or x1 > c + 1 or y1 > d + 1):
-            raise ValueError('A detected cell boundary crosses a character. Review the source table.')
+            # Only an accent projecting above its own row can be resolved later.
+            # A crossed column, outer edge, or ordinary character still rejects the grid.
+            if (char['text'] in OVERBARS and top < b and y0 < b - 1
+                    and a <= x0 and x1 <= c and y1 <= d):
+                overhanging_marks.add(id(char))
+            else:
+                raise ValueError('A detected cell boundary crosses a character. Review the source table.')
         groups[cell['id']].append(char)
         owned_chars.append(char)
         owner_by_char[id(char)] = cell['id']
@@ -46,10 +53,15 @@ def assign_characters(table, characters):
     for word in extract_words(owned_chars, return_chars=True, x_tolerance=0.1, y_tolerance=0.1):
         if len({owner_by_char[id(char)] for char in word['chars']}) > 1:
             raise ValueError('A detected cell boundary splits a word. Review the source table.')
+    for key, chars in groups.items():
+        groups[key], attached = fold_overbars(chars)
+        overhanging_marks.difference_update(attached)
+    if overhanging_marks:
+        raise ValueError('A detected cell boundary crosses an unattached accent. Review the source table.')
     return groups
 
 
-def table_html(table, characters, page_number, header_rows=None, row_headers=False):
+def table_html(table, characters, page_number, header_rows=None, row_headers=False, *, printed_header=False):
     groups = assign_characters(table, characters)
     prefix = table['id']
     rendered = {key: render_cell(chars) for key, chars in groups.items()}
@@ -57,7 +69,10 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
     infer_headers = header_rows is None
     if infer_headers:
-        header_rows = inferred_header_rows(cells, values, groups)
+        if printed_header:
+            header_rows = validate_printed_header(table, cells, values, groups)
+        else:
+            header_rows = inferred_header_rows(cells, values, groups)
     if not 0 <= header_rows < table['row_count']:
         raise ValueError('The selected header count must leave at least one body row.')
     for cell in table['cells']:

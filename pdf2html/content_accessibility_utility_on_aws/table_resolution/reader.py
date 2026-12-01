@@ -4,6 +4,7 @@ import re
 from bs4 import BeautifulSoup
 
 from .html_tables import table_html
+from .printed_rules import printed_header
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -35,9 +36,17 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
         # Namespace generated HTML IDs independently of the detector's JSON IDs.
         table['id'] = 'local-table-' + table['id']
         try:
-            html = table_html(table, page.chars, page.page_number, first_row_is_header, row_headers)
+            printed = printed_header(page, table)
+            if printed and printed.overlaps_artwork:
+                raise ValueError('An image overlaps the ruled table. Check the source artwork.')
+            html = table_html(table, page.chars, page.page_number, first_row_is_header, row_headers,
+                              printed_header=bool(printed))
             left, top, right, _ = a
-            if top > page.bbox[1]+1:
+            if printed:
+                fragment = BeautifulSoup(html, 'html.parser')
+                fragment.caption.string = printed.caption
+                html = str(fragment)
+            elif top > page.bbox[1]+1:
                 band = page.within_bbox((page.bbox[0], max(page.bbox[1],top-40), page.bbox[2],top))
                 captions = [line['text'] for line in band.extract_text_lines(return_chars=False)
                             if abs(line['x0']-left) <= 12 and line['x1'] <= right+2

@@ -279,7 +279,9 @@ def extract_article(data, language='en', table_report=None, title=None, structur
             source_page = source.pages[number-1]
             try:
                 tagged, tag_findings = tagged_article_tables(source_page, page, blocks)
-                resolved, extra_findings = resolve_article_tables(source_page, page, blocks, tagged)
+                decorative_block_ids = set()
+                resolved, extra_findings = resolve_article_tables(
+                    source_page, page, blocks, tagged, decorative_block_ids=decorative_block_ids)
                 resolved = tagged + resolved
                 removed_lines = {key for table in resolved for key in table['consumed']}
                 tables, findings = extract_tables(page, blocks, line_html,
@@ -304,7 +306,7 @@ def extract_article(data, language='en', table_report=None, title=None, structur
                     lines = [line for line in block['lines'] if id(line) not in removed_lines]
                     if lines:
                         kept.append(dict(block, lines=lines))
-                else:
+                elif id(block) not in decorative_block_ids:
                     kept.append(block)
             output = []
             scans = []
