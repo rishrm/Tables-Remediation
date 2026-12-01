@@ -1,9 +1,9 @@
 """Local reading view built from detected cells and the PDF's text layer."""
-from html import escape
 from bisect import bisect_right
 
-from pdfplumber.utils import extract_text, extract_words
+from pdfplumber.utils import extract_words
 
+from .cell_text import render_cell
 from .header_policy import inferred_header_rows
 
 
@@ -52,8 +52,8 @@ def assign_characters(table, characters):
 def table_html(table, characters, page_number, header_rows=None, row_headers=False):
     groups = assign_characters(table, characters)
     prefix = table['id']
-    values = {key: extract_text(chars, x_tolerance_ratio=0.15, y_tolerance=3) or ''
-              for key, chars in groups.items()}
+    rendered = {key: render_cell(chars) for key, chars in groups.items()}
+    values = {key: text for key, (text, _) in rendered.items()}
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
     infer_headers = header_rows is None
     if infer_headers:
@@ -112,7 +112,7 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
                 attrs.append('class="table-section"')
                 if is_header:
                     attrs.append('scope="rowgroup"')
-            result.append(f'<{tag} {" ".join(attrs)}>{escape(values[key])}</{tag}>')
+            result.append(f'<{tag} {" ".join(attrs)}>{rendered[key][1]}</{tag}>')
         result.append('</tr>')
     result.append('</tbody></table></div>')
     return ''.join(result)

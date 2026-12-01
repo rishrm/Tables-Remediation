@@ -90,6 +90,35 @@ class EvidenceTests(unittest.TestCase):
         carry_continuation_headers(soup)
         self.assertEqual(str(target), original)
 
+    def test_continued_scientific_headers_retain_script_position(self):
+        def continued(first_label, target_label):
+            soup = BeautifulSoup(f'''
+                <section class="page" id="page-1"><table><caption>Table 1. Units</caption>
+                <thead><tr><th scope="col">Unit</th><th scope="col">{first_label}</th></tr></thead>
+                <tbody><tr><td>A</td><td>11</td></tr></tbody></table></section>
+                <section class="page" id="page-2"><table><caption>Table 1 (continued). Units</caption>
+                <tbody><tr><td>Unit</td><td>{target_label}</td></tr>
+                <tr><td>B</td><td>12</td></tr></tbody></table></section>''', 'html.parser')
+            carry_continuation_headers(soup)
+            return soup.select('table')[1]
+
+        with self.subTest('carried header keeps only text and its script'):
+            source = '<a id="source" href="#note">m<sup id="power"><b>2</b></sup></a>'
+            table = continued(source, 'm<sub>2</sub>')
+            self.assertEqual(table['data-reader-continued-headers'], 'carried')
+            label = table.select('thead th')[1]
+            self.assertEqual(label.decode_contents(), 'm<sup>2</sup>')
+            self.assertEqual(table.tbody.tr.select('td')[1].decode_contents(), 'm<sub>2</sub>')
+            self.assertIn(label['id'], table.tbody.tr.select('td')[1]['headers'])
+
+        for source, target, outcome in [('m²', 'm2', 'carried'),
+                                        ('m<sup>2</sup>', 'm²', 'repeated'),
+                                        ('H<sub>2</sub>O', 'H₂O', 'repeated')]:
+            with self.subTest(source=source, target=target):
+                table = continued(source, target)
+                self.assertEqual(table['data-reader-continued-headers'], outcome)
+                self.assertEqual(len(table.select('tbody tr')), 2 if outcome == 'carried' else 1)
+
     def test_different_table_number_does_not_inherit(self):
         table=rendered(continuation_pdf(number=2,bold_data=True)).select('table')[1]
         self.assertFalse(table.thead)

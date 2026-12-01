@@ -9,7 +9,7 @@ import re
 import unicodedata
 from weakref import WeakKeyDictionary
 
-from pdfplumber.utils import extract_text
+from .cell_text import render_cell
 
 
 _document_indexes = WeakKeyDictionary()
@@ -85,13 +85,14 @@ def _content(node, default_page, by_mcid):
     if not refs or any(not by_mcid.get(mcid) for _, mcid in refs):
         return None
     chars = [c for _, mcid in refs for c in by_mcid[mcid]]
-    value = ' '.join(extract_text(chars, x_tolerance_ratio=.15, y_tolerance=3).split())
+    value, markup = render_cell(chars)
+    value = ' '.join(value.split())
     # Normalization permits typographic ligatures such as fi, but every other
     # visible character needs to survive assignment to this specific cell.
     raw = ''.join(char['text'] for char in chars)
     if not value or _glyphs(raw) != _glyphs(value):
         return None
-    return value, chars
+    return value, ' '.join(markup.split()), chars
 
 
 def _glyphs(value):
@@ -124,11 +125,11 @@ def _render(page, seq, table, parent_page, by_mcid):
             content = _content(cell, row.get('page_number', parent_page), by_mcid)
             if content is None:
                 return None
-            value, chars = content
+            value, markup, chars = content
             scope = attrs.get('Scope')
             if scope not in {None, 'Row', 'Column'}:
                 return None
-            cells.append((cell['type'], value, scope))
+            cells.append((cell['type'], value, scope, markup))
             source_chars.extend(chars)
         data.append(cells)
     box = _bbox(source_chars)
@@ -142,17 +143,18 @@ def _render(page, seq, table, parent_page, by_mcid):
         if box[0] <= x <= box[2] and box[1] <= y <= box[3]:
             return None
     caption = f'Table on PDF page {page.page_number}'
+    caption_html = escape(caption)
     cap_box = None
     if caption_node is not None:
         content = _content(caption_node, parent_page, by_mcid)
         if content is None:
             return None
-        caption, chars = content
+        caption, caption_html, chars = content
         cap_box = _bbox(chars)
     prefix = f'source-table-p{page.page_number}-{seq}'
     html = ['<table data-local-table="tagged" data-reader-headers-repaired="">',
-            f'<caption id="{prefix}-title">{escape(caption)}</caption>']
-    has_header = all(kind == 'TH' and scope in {None, 'Column'} for kind, _, scope in data[0])
+            f'<caption id="{prefix}-title">{caption_html}</caption>']
+    has_header = all(kind == 'TH' and scope in {None, 'Column'} for kind, _, scope, _ in data[0])
     body = data[1:] if has_header else data
     # Only promote plain TDs when consecutive Q labels identify survey rows.
     ids = [re.fullmatch(r'Q([1-9][0-9]{0,8})', row[0][1], re.I) for row in body]
@@ -160,14 +162,14 @@ def _render(page, seq, table, parent_page, by_mcid):
         int(b[1]) == int(a[1])+1 for a, b in zip(ids, ids[1:]))
     if has_header:
         html.append('<thead><tr>')
-        for col, (_, value, _) in enumerate(data[0]):
-            html.append(f'<th scope="col" id="{prefix}-col{col}">{escape(value)}</th>')
+        for col, (_, _, _, markup) in enumerate(data[0]):
+            html.append(f'<th scope="col" id="{prefix}-col{col}">{markup}</th>')
         html.append('</tr></thead>')
     html.append('<tbody>')
     for n, row in enumerate(body):
         row_header = row[0][0] == 'TH' or question_labels
         html.append('<tr>')
-        for col, (kind, value, scope) in enumerate(row):
+        for col, (kind, _, scope, markup) in enumerate(row):
             if kind == 'TH' and (col != 0 or scope not in {None, 'Row'}):
                 return None
             refs = [f'{prefix}-col{col}'] if has_header else []
@@ -175,9 +177,9 @@ def _render(page, seq, table, parent_page, by_mcid):
                 refs.append(f'{prefix}-row{n}')
             attrs = f' headers="{" ".join(refs)}"' if refs else ''
             if col == 0 and row_header:
-                html.append(f'<th scope="row" id="{prefix}-row{n}"{attrs}>{escape(value)}</th>')
+                html.append(f'<th scope="row" id="{prefix}-row{n}"{attrs}>{markup}</th>')
             else:
-                html.append(f'<td{attrs}>{escape(value)}</td>')
+                html.append(f'<td{attrs}>{markup}</td>')
         html.append('</tr>')
     html.append('</tbody></table>')
     return dict(bbox=box, html=''.join(html), rows=len(data), columns=width,

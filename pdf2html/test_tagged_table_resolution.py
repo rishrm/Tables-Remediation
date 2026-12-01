@@ -26,7 +26,7 @@ STATEMENTS = (
 )
 
 
-def survey_pdf(invalid_reference=None):
+def survey_pdf(invalid_reference=None, first_statement_ops=None):
     """Build actual marked content and a parent tree. Cells have no printed grid."""
     with pymupdf.open() as doc:
         page = doc.new_page()
@@ -45,11 +45,12 @@ def survey_pdf(invalid_reference=None):
             refs = " ".join(f"{child} 0 R" for child in items)
             doc.xref_set_key(parent, "K", f"[{refs}]")
 
-        def marked_text(owner, x, y, value, reference=None):
+        def marked_text(owner, x, y, value, reference=None, text_ops=None):
             mcid = len(owners)
             owners.append(owner)
             doc.xref_set_key(owner, "K", str(mcid if reference is None else reference))
-            stream.append(f"/P << /MCID {mcid} >> BDC BT /helv 11 Tf {x} {y} Td ({value}) Tj ET EMC")
+            ops = text_ops if text_ops is not None else f"({value}) Tj"
+            stream.append(f"/P << /MCID {mcid} >> BDC BT /helv 11 Tf {x} {y} Td {ops} ET EMC")
             return mcid
 
         article = element("Document", root)
@@ -72,7 +73,8 @@ def survey_pdf(invalid_reference=None):
             reference = None
             if i == 0 and invalid_reference:
                 reference = qid if invalid_reference == "duplicate" else 9999
-            marked_text(value_text, 135, y, statement, reference)
+            marked_text(value_text, 135, y, statement, reference,
+                        text_ops=first_statement_ops if i == 0 else None)
         children(table, rows)
         after = element("P", article)
         marked_text(after, 50, 510, AFTER)
@@ -91,6 +93,21 @@ def survey_pdf(invalid_reference=None):
 
 
 class TaggedSurveyTests(unittest.TestCase):
+    def test_tagged_cell_preserves_text_rise_and_literal_markup(self):
+        ops = ("(10) Tj /helv 7 Tf 4 Ts (2) Tj 0 Ts /helv 11 Tf ( and H) Tj "
+               "/helv 7 Tf -2.4 Ts (2) Tj 0 Ts /helv 11 Tf (O <sup> & 102) Tj")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "article.html"
+            path.write_text(extract_article(survey_pdf(first_statement_ops=ops)), encoding="utf-8")
+            render_reader(path, "Survey results")
+            table = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser").table
+        self.assertEqual(table["data-local-table"], "tagged")
+        row = table.select_one("tbody tr")
+        self.assertEqual(row.td.decode_contents(), "10<sup>2</sup> and H<sub>2</sub>O &lt;sup&gt; &amp; 102")
+        self.assertEqual(row.td["headers"], [row.th["id"]])
+        self.assertEqual(row.th.text, "Q1")
+        self.assertEqual(table.caption.text, CAPTION)
+
     def test_tagged_survey_keeps_every_label_and_statement_in_one_row(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "article.html"
