@@ -31,7 +31,7 @@ def _label_parts(node, script=None):
             yield from _label_parts(child, child.name if child.name in ('sup', 'sub') else script)
 
 
-def _label_key(cell):
+def cell_text_key(cell, *, case_sensitive=False):
     # NFKC folds Unicode ², subscript ₂, and ordinary 2 into the same digit.
     # Keep the script position when comparing an apparent repeat to the source.
     def characters():
@@ -49,12 +49,14 @@ def _label_key(cell):
 
     parts = []
     for script, chars in groupby(characters(), key=lambda item: item[0]):
-        text = unicodedata.normalize('NFKC', ''.join(char for _, char in chars)).casefold()
+        text = unicodedata.normalize('NFKC', ''.join(char for _, char in chars))
+        if not case_sensitive:
+            text = text.casefold()
         parts.append((script, re.sub(r'\s+', ' ', text)))
     if parts:
         parts[0] = (parts[0][0], parts[0][1].lstrip())
         parts[-1] = (parts[-1][0], parts[-1][1].rstrip())
-    return [(script, text) for script, text in parts if text]
+    return tuple((script, text) for script, text in parts if text)
 
 
 def _caption_identity(table):
@@ -134,14 +136,14 @@ def _carry(soup, source, target, page_number, number, ids):
     # A local font/label guess is provisional. Once the continuation is
     # identified, compare that guess to the preceding page before dropping a
     # physical record from the body. Explicit PDF/HTML headings take priority.
-    prior_labels = [_label_key(c) for c in columns]
+    prior_labels = [cell_text_key(c) for c in columns]
     existing_head = target.find('thead', recursive=False)
     displaced_ids = {}
     if existing_head is not None:
         if not existing_head.has_attr('data-local-inferred'):
             return
         inferred = _simple_col_headers(target)
-        if len(inferred) != width or [_label_key(c) for c in inferred] == prior_labels:
+        if len(inferred) != width or [cell_text_key(c) for c in inferred] == prior_labels:
             return
         # Keep each original value, inline element and fragment ID. References
         # made to its old column role will be retargeted to the copied header.
@@ -161,7 +163,7 @@ def _carry(soup, source, target, page_number, number, ids):
     first = after[0]
     repeated = (existing_head is None and target.get("data-local-table") != "tagged"
                 and first[0].parent is _rows(target)[0]
-                and [_label_key(c) for c in first] == prior_labels)
+                and [cell_text_key(c) for c in first] == prior_labels)
     if repeated and len(after) == 1:
         return
 

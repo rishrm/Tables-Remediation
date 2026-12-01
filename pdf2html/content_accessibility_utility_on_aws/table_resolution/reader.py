@@ -12,15 +12,21 @@ from .tagged import tagged_tables
 class PageTables:
     tables: list[str] = field(default_factory=list)
     review: list[str] = field(default_factory=list)
+    bounds: list[tuple[float, float, float, float]] = field(default_factory=list)
+
+    def add_table(self, html, bbox):
+        self.tables.append(html)
+        self.bounds.append(tuple(bbox))
 
 
 def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_settings=None):
     result = PageTables()
     tagged = tagged_tables(page)
     for record in tagged:
-        result.tables.append('<div class="table-scroll" style="overflow-x:auto" tabindex="0" '
-                             f'role="region" aria-label="Table on PDF page {page.page_number}">'
-                             + record['html'] + '</div>')
+        html = ('<div class="table-scroll" style="overflow-x:auto" tabindex="0" '
+                f'role="region" aria-label="Table on PDF page {page.page_number}">'
+                + record['html'] + '</div>')
+        result.add_table(html, record['bbox'])
     for table in detect_page(page, line_settings=line_settings)['tables']:
         a = table['bbox']
         if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
@@ -40,7 +46,7 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
                     fragment = BeautifulSoup(html, 'html.parser')
                     fragment.caption.string = captions[0]
                     html = str(fragment)
-            result.tables.append(html)
+            result.add_table(html, a)
         except ValueError as error:
             result.review.append(f'Page {page.page_number}: {error}')
     return result

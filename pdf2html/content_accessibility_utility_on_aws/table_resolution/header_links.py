@@ -13,7 +13,7 @@ class _GridCell:
     group: Tag
 
 
-def _cell_grid(table):
+def cell_grid(table):
     """Locate cells in one table-wide grid. Rowspans end within their row group."""
     if table.find("table"):
         return []
@@ -129,7 +129,7 @@ def _association_plan(table, cells, ids):
 
 def link_scoped_headers(soup, table):
     """Return True on change, False if already valid, or None for unsupported markup."""
-    cells = _cell_grid(table)
+    cells = cell_grid(table)
     headers = [cell for cell in cells if cell.tag.name == "th"]
     if not headers:
         return None

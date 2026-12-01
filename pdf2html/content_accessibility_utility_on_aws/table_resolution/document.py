@@ -1,16 +1,77 @@
 """Reconcile locally resolved cells with the article's converted HTML."""
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+import re
+import unicodedata
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 import pdfplumber
+from pdfplumber.utils import extract_text
 
-from .continuation import carry_continuation_headers
+from .continuation import carry_continuation_headers, cell_text_key
+from .header_links import cell_grid
 from .reader import resolve_page
 
 
-def words(tag):
-    return Counter(tag.get_text(" ", strip=True).split())
+def _table_signature(table):
+    """A cell's extent, role and case-sensitive content in the logical grid."""
+    cells = cell_grid(table)
+    if not cells or len(cells) != len(table.find_all(['th', 'td'])):
+        return None
+    if any(c.group is not table and
+           (c.group.name not in {'thead', 'tbody', 'tfoot'} or c.group.parent is not table) for c in cells):
+        return None
+    result = []
+    for cell in cells:
+        tag = cell.tag
+        scope = tag.get('scope')
+        if tag.name == 'th' and not scope and cell.group.name == 'thead':
+            scope = 'col'
+        result.append((cell.rows, cell.columns, tag.name, scope,
+                       cell_text_key(tag, case_sensitive=True)))
+    return tuple(result)
+
+
+def _table_caption(table):
+    caption = table.find('caption', recursive=False)
+    text = ' '.join(caption.get_text(' ', strip=True).casefold().split()) if caption else ''
+    if text and not re.fullmatch(r'table on pdf page \d+(?: · \d+ columns)?', text):
+        return text
+    return None
+
+
+def _unmatched_tables(page, fragments):
+    """Claim each original table once, using captions to distinguish equal grids."""
+    provider_counts = defaultdict(Counter)
+    for table in page.find_all('table'):
+        if not table.find_parent(['table', 'details']):
+            signature = _table_signature(table)
+            if signature:
+                provider_counts[signature][_table_caption(table)] += 1
+
+    candidates = []
+    source_names = defaultdict(set)
+    for fragment in fragments:
+        wrapper = BeautifulSoup(fragment, 'html.parser').div
+        signature = _table_signature(wrapper.table)
+        caption = _table_caption(wrapper.table)
+        candidates.append((wrapper, signature, caption))
+        source_names[signature].add(caption)
+
+    for index, (wrapper, signature, caption) in enumerate(candidates):
+        available = provider_counts[signature]
+        if caption and caption in available:
+            match = caption
+        elif (len(source_names[signature]) == len(available) == 1
+              and (caption is None or None in available)):
+            # A caption missing on one side can match an otherwise unique grid.
+            match = next(iter(available))
+        else:
+            yield index, wrapper
+            continue
+        available[match] -= 1
+        if not available[match]:
+            del available[match]
 
 
 def plain_block(tag):
@@ -19,35 +80,70 @@ def plain_block(tag):
             and all(child.name == "span" and not child.attrs for child in tag.find_all(True)))
 
 
-def matching_runs(page, target):
-    """Find sibling paragraphs containing exactly the table's words, in any order."""
-    size = target.total()
-    for first in page.find_all("p"):
-        if first.find_parent(["table", "figure", "details", "nav"]) or not plain_block(first):
+def _cell_words(table):
+    # Equal words can veto destructive paragraph replacement if the provider
+    # already used them in a table. They cannot establish table equivalence.
+    counts = Counter(word for cell in table.find_all(['th', 'td'])
+                     for word in cell.get_text(' ', strip=True).split())
+    return frozenset(counts.items())
+
+
+def _paragraph_runs(page, table):
+    # A single flattened block provides no evidence of row or cell boundaries.
+    rows = [
+        [' '.join(cell.get_text().split()) for cell in row.find_all(['td', 'th'], recursive=False)]
+        for row in table.find_all('tr')
+    ]
+    patterns = {tuple(' '.join(row) for row in rows), tuple(text for row in rows for text in row)}
+    patterns = [p for p in patterns if len(p) >= 2 and all(p)]
+    for first in page.find_all('p'):
+        parent = first.parent
+        while parent is not page and parent.name == 'div' and not parent.attrs:
+            parent = parent.parent
+        if parent is not page:
             continue
-        run, counts = [], Counter()
-        node = first
-        while plain_block(node):
-            block = words(node)
-            if not block:
-                break
-            counts.update(block)
-            if counts.total() > size or not counts <= target:
-                break
-            run.append(node)
-            if counts == target:
-                yield run
-                break
-            node = node.next_sibling
-            while isinstance(node, NavigableString) and not node.strip():
+        for pattern in patterns:
+            run = []
+            node = first
+            for expected in pattern:
+                if not plain_block(node) or ' '.join(node.get_text().split()) != expected:
+                    break
+                run.append(node)
                 node = node.next_sibling
+                while isinstance(node, NavigableString) and not node.strip():
+                    node = node.next_sibling
+            else:
+                yield run
 
 
-def insert_tables(page, fragments, soup):
+def _replaceable_run(page, table, source_page, bbox):
+    if source_page is None or bbox is None:
+        return None
+    runs = _paragraph_runs(page, table)
+    run = next(runs, None)
+    if not run or next(runs, None) is not None:
+        return None
+    # An image may contain prose absent from the text layer. Likewise any
+    # matching paragraph outside the detected box has an ambiguous owner.
+    if source_page.images or not source_page.chars:
+        return None
+    left, top, right, bottom = bbox
+    outside = [c for c in source_page.chars
+               if not (left <= c['x0'] and c['x1'] <= right and top <= c['top'] and c['bottom'] <= bottom)]
+    outside_text = extract_text(outside, x_tolerance_ratio=.15, y_tolerance=3)
+    outside_text = ''.join(unicodedata.normalize('NFKC', outside_text).casefold().split())
+    for paragraph in run:
+        tokens = unicodedata.normalize('NFKC', paragraph.get_text()).casefold().split()
+        if all(token in outside_text for token in tokens):
+            return None
+    return run
+
+
+def insert_tables(page, fragments, soup, *, source_page=None, bounds=()):
     """Keep unrelated/ambiguous article content intact; never remove it by bbox alone."""
     used_ids = {node['id'] for node in soup.select('[id]')}
-    for fragment in fragments:
-        wrapper = BeautifulSoup(fragment, "html.parser").div
+    provider_words = {_cell_words(table) for table in page.find_all('table')}
+    for index, wrapper in _unmatched_tables(page, fragments):
         # Avoid collisions with existing document anchors and generated relationships.
         prefix = "tr-"
         while any(prefix + node['id'] in used_ids for node in wrapper.select('[id]')):
@@ -61,22 +157,15 @@ def insert_tables(page, fragments, soup):
             if node.has_attr('aria-labelledby'):
                 node['aria-labelledby'] = prefix + node['aria-labelledby']
 
-        cell_text = Counter()
-        for cell in wrapper.table.find_all(['td', 'th']):
-            cell_text.update(words(cell))
-        if not cell_text:
+        if not any(cell.get_text(strip=True) for cell in wrapper.table.find_all(['td', 'th'])):
             continue
-        # Keep an existing semantic table when it already represents the same cells.
-        if any([c.get_text(" ", strip=True).split() for c in table.select('th,td')]
-               == [c.get_text(" ", strip=True).split() for c in wrapper.select('th,td')]
-               and table.select_one('th[scope],td[headers]')
-               for table in page.find_all('table')):
-            continue
-        runs = matching_runs(page, cell_text)
-        first = next(runs, None)
-        if first and next(runs, None) is None:
-            first[0].insert_before(wrapper)
-            for node in first:
+        bbox = bounds[index] if index < len(bounds) else None
+        run = None
+        if _cell_words(wrapper.table) not in provider_words:
+            run = _replaceable_run(page, wrapper.table, source_page, bbox)
+        if run:
+            run[0].insert_before(wrapper)
+            for node in run:
                 node.decompose()
         else:
             details = soup.new_tag('details')
@@ -112,14 +201,15 @@ def resolve_document(pdf_path, html_dir, *, single_file, page_range=None):
                 continue
             try:
                 result = resolve_page(pdf_page)
+                if not result.tables:
+                    continue
+                insert_tables(page, result.tables, soup, source_page=pdf_page, bounds=result.bounds)
             finally:
                 pdf_page.close()
-            if result.tables:
-                insert_tables(page, result.tables, soup)
-                page['data-local-tables-resolved'] = 'true'
-                changed = True
-                if not single_file:
-                    path.write_text(str(soup), encoding='utf-8')
+            page['data-local-tables-resolved'] = 'true'
+            changed = True
+            if not single_file:
+                path.write_text(str(soup), encoding='utf-8')
         if single_file and changed:
             carry_continuation_headers(soup)
             path.write_text(str(soup), encoding='utf-8')
