@@ -93,3 +93,23 @@ class MixedLineScriptTests(TestCase):
             plain, markup = render_cell(source.pages[0].chars)
         self.assertEqual(plain, '10-12\nnext line')
         self.assertEqual(markup, '10<sup>-12</sup>\nnext line')
+
+
+class SignedUnitTests(TestCase):
+    def test_touching_math_sign_and_digit_keep_their_individual_vertical_positions(self):
+        for digit_y, expected in [(96, 'mm<sup>−1</sup>'), (100, 'mm<sup>−</sup>1')]:
+            with self.subTest(digit_y=digit_y):
+                with pymupdf.open() as doc:
+                    page = doc.new_page()
+                    page.insert_text((50, 100), 'mm', fontsize=10)
+                    x = 50 + pymupdf.get_text_length('mm', fontsize=10)
+                    page.insert_text((x, 96), '-', fontname='symb', fontsize=7)
+                    ref = next(font[0] for font in page.get_fonts() if font[4] == 'symb')
+                    doc.xref_set_key(ref, 'Encoding', '<< /Differences [45 /minus] >>')
+                    x += pymupdf.get_text_length('-', fontname='symb', fontsize=7)
+                    page.insert_text((x, digit_y), '1', fontsize=7)
+                    data = doc.tobytes()
+                with pdfplumber.open(BytesIO(data)) as source:
+                    plain, markup = render_cell(source.pages[0].chars)
+                self.assertEqual(plain, 'mm−1')
+                self.assertEqual(markup, expected)

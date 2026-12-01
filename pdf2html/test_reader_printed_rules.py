@@ -13,7 +13,7 @@ from content_accessibility_utility_on_aws.table_resolution.reader import resolve
 from content_accessibility_utility_on_aws.table_resolution.table_structure import structure_from_cells
 
 
-def fixture(*, levels=(100, 120, 160), caption='Table 1', picture=False, wrapped=False):
+def fixture(*, levels=(100, 120, 160), caption='Table 1', picture=False, wrapped=False, title='Sample measurements'):
     with pymupdf.open() as doc:
         page = doc.new_page()
         pixel = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 1, 1), False)
@@ -30,7 +30,7 @@ def fixture(*, levels=(100, 120, 160), caption='Table 1', picture=False, wrapped
                 doc.xref_set_key(xref, 'ColorSpace', 'null')
                 doc.update_stream(xref, bytes([0]))
         page.insert_text((45, 82), caption, fontsize=9)
-        page.insert_text((45, 95), 'Sample measurements', fontsize=9)
+        page.insert_text((45, 95), title, fontsize=9)
         for i, row in enumerate([('Name', 'Value'), ('A', 'First'), ('B', 'Second')]):
             for x, text in zip((50, 163), row):
                 page.insert_text((x, 115 + 20 * i), text, fontsize=9)
@@ -77,6 +77,18 @@ class PrintedRuleReaderTests(TestCase):
             footnote = next(line for block in blocks for line in block.get('lines', [])
                             if line['spans'][0]['text'] == 'Source footnote.')
             self.assertNotIn(id(footnote), restored[0]['consumed'])
+
+    def test_caption_expands_one_ligature_exactly_once(self):
+        with pymupdf.open(stream=fixture(title=''), filetype='pdf') as doc:
+            page = doc[0]
+            font = page.insert_font(fontname='tiro')
+            doc.xref_set_key(font, 'Encoding', '<< /BaseEncoding /WinAnsiEncoding /Differences [65 /fi] >>')
+            page.insert_text((45, 95), 'Sample reAnement', fontname='tiro', fontsize=9)
+            data = doc.tobytes()
+        with pdfplumber.open(BytesIO(data)) as source:
+            header = printed_header(source.pages[0], candidate())
+            self.assertEqual(header.caption, 'Table 1 Sample refinement')
+            self.assertEqual(header.caption_html, header.caption)
 
     def test_caption_and_all_three_matching_rules_are_required(self):
         table = candidate()

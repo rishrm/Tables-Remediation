@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 import re
 
+from .cell_text import render_cell
+
 
 @dataclass
 class PrintedHeader:
@@ -9,6 +11,7 @@ class PrintedHeader:
     caption_bbox: tuple
     rules: list
     overlaps_artwork: bool
+    caption_html: str | None = None
 
 
 def printed_header(page, table):
@@ -35,7 +38,7 @@ def printed_header(page, table):
     band = (max(page_left, left - 3), max(page_top, top - 40), min(page_right, right + 3), top)
     if band[1] >= band[3]:
         return None
-    lines = page.within_bbox(band).extract_text_lines(return_chars=False, x_tolerance_ratio=.15)
+    lines = page.within_bbox(band).extract_text_lines(return_chars=True, x_tolerance_ratio=.15)
     if not lines or top - lines[-1]['bottom'] > 12:
         return None
     # Accept the numbered title on one line, or a number followed by its title.
@@ -51,4 +54,8 @@ def printed_header(page, table):
            max(line['x1'] for line in caption), caption[-1]['bottom'])
     overlaps_artwork = any(id(im) not in matched_images and im['x0'] < right and im['x1'] > left
                            and im['top'] < bottom and im['bottom'] > top for im in page.images)
-    return PrintedHeader(' '.join(line['text'] for line in caption), box, rules, overlaps_artwork)
+    # A ligature expanded into multiple letters can occur several times in
+    # pdfplumber's line map. Render each original glyph object exactly once.
+    rendered = [render_cell(list({id(ch): ch for ch in line['chars']}.values())) for line in caption]
+    return PrintedHeader(' '.join(text for text, _ in rendered), box, rules, overlaps_artwork,
+                         caption_html=' '.join(html for _, html in rendered))

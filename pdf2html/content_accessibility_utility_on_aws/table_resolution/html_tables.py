@@ -1,10 +1,14 @@
 """Local reading view built from detected cells and the PDF's text layer."""
 from bisect import bisect_right
+from collections import Counter
+from html import escape
 
 from pdfplumber.utils import extract_words
 
 from .cell_text import OVERBARS, fold_overbars, render_cell
-from .header_policy import inferred_header_rows, validate_printed_header
+from .header_policy import captioned_comparison, inferred_header_rows, validate_printed_header
+from .printed_rules import PrintedHeader
+from .wrapped_rows import repair_wrapped_rows
 
 
 def assign_characters(table, characters):
@@ -61,16 +65,37 @@ def assign_characters(table, characters):
     return groups
 
 
+def _glyph_inventory(chars):
+    return Counter((c['text'], c['x0'], c['top'], c['x1'], c['bottom']) for c in chars)
+
+
+def _render_lines(lines, assigned):
+    # Reassignment against the repaired grid must account for the exact same
+    # glyphs and placements as the proposed physical lines of this cell.
+    if _glyph_inventory(c for line in lines for c in line) != _glyph_inventory(assigned):
+        raise ValueError('Wrapped lines do not account for every assigned glyph.')
+    parts = [render_cell(line) for line in lines]
+    return ' '.join(text for text, _ in parts), ' '.join(markup for _, markup in parts)
+
+
 def table_html(table, characters, page_number, header_rows=None, row_headers=False, *, printed_header=False):
     groups = assign_characters(table, characters)
+    wrapped = {}
+    if printed_header:
+        table, wrapped = repair_wrapped_rows(table, groups)
+        if wrapped:
+            groups = assign_characters(table, characters)
     prefix = table['id']
-    rendered = {key: render_cell(chars) for key, chars in groups.items()}
+    rendered = {key: _render_lines(wrapped[key], chars) if key in wrapped else render_cell(chars)
+                for key, chars in groups.items()}
     values = {key: text for key, (text, _) in rendered.items()}
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
+    printed = printed_header if isinstance(printed_header, PrintedHeader) else None
+    comparison = bool(printed and captioned_comparison(cells, values, printed.caption))
     infer_headers = header_rows is None
     if infer_headers:
         if printed_header:
-            header_rows = validate_printed_header(table, cells, values, groups)
+            header_rows = validate_printed_header(table, cells, values, groups, wrapped=wrapped, comparison=comparison)
         else:
             header_rows = inferred_header_rows(cells, values, groups)
     if not 0 <= header_rows < table['row_count']:
@@ -81,8 +106,8 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     columns = [c for c in cells if c['row'] < header_rows]
     if row_headers is None:
         first = next((c for c in columns if c['column'] == 0 and c['column_span'] == 1), None)
-        row_headers = bool(first and values[first['id']].strip().casefold() in
-                           {'gene', 'compound', 'name', 'identifier', 'id'})
+        row_headers = bool(first and (comparison or values[first['id']].strip().casefold() in
+                                      {'gene', 'compound', 'name', 'identifier', 'id'}))
     row_labels = [c for c in cells if row_headers and c['row'] >= header_rows
                   and c['column'] == 0 and c['column_span'] == 1]
     sections = [c for c in cells if c['row'] >= max(1, header_rows) and c['column'] == 0
@@ -90,8 +115,11 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     header_ids = {c['id'] for c in columns + row_labels + sections if values[c['id']].strip()}
     label = f'Table on PDF page {page_number}'
     status = 'data-reader-headers-repaired=""' if header_rows else 'data-local-header-status="unconfirmed"'
+    caption_html = f'{label} · {table["column_count"]} columns'
+    if printed:
+        caption_html = printed.caption_html or escape(printed.caption)
     result = [f'<div class="table-scroll" style="overflow-x:auto" role="region" tabindex="0" aria-labelledby="{prefix}-title">',
-              f'<table {status}><caption id="{prefix}-title">{label} · {table["column_count"]} columns</caption>']
+              f'<table {status}><caption id="{prefix}-title">{caption_html}</caption>']
     if header_rows:
         result.append('<thead data-local-inferred="">' if infer_headers else '<thead>')
     else:

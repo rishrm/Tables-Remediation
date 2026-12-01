@@ -45,6 +45,30 @@ def fold_overbars(chars):
             for c in chars if id(c) not in attached], attached
 
 
+def _signed_exponents(runs):
+    """Join a touching sign and digits painted at one text origin height in different fonts."""
+    signs = [run for run in runs if run['text'] in ('−', '-', '+')]
+    if not signs:
+        return []
+    digits = sorted((run for run in runs if run['text'].isdigit()), key=lambda r: r['x0'])
+    starts = [r['x0'] for r in digits]
+    pairs = []
+    for sign in signs:
+        size = sign['size']
+        end = sign['x1']
+        neighbors = digits[bisect_left(starts, end - .1 * size):bisect_right(starts, end + .1 * size)]
+        mark = sign['chars'][0]
+        matches = [run for run in neighbors if abs(size - run['size']) < .02 * size
+                   and abs(sign['bottom'] - run['bottom']) < .3 * size
+                   and mark['fontname'] != run['chars'][0]['fontname']
+                   and all('matrix' in ch and 'matrix' in mark
+                           and abs(ch['matrix'][5] - mark['matrix'][5]) < .05 * size for ch in run['chars'])]
+        if len(matches) == 1:
+            number = matches[0]
+            pairs.append(dict(number, x0=sign['x0'], sign=sign, chars=sign['chars'] + number['chars']))
+    return pairs
+
+
 def _attached_scripts(chars):
     """Find smaller text runs attached to a larger glyph on the same visual line."""
     sizes = [c['size'] for c in chars if c['text'].strip()]
@@ -57,7 +81,7 @@ def _attached_scripts(chars):
     ends = [run['x1'] for run in by_end]
     max_gap = .2 * max(sizes)
     scripts = {}
-    for run in runs:
+    for run in [*runs, *_signed_exponents(runs)]:
         x = run['x0']
         neighbors = by_end[bisect_left(ends, x - max_gap):bisect_right(ends, x + max_gap)]
         anchors = []
@@ -69,6 +93,11 @@ def _attached_scripts(chars):
             # shifts this box without changing the text matrix's origin.
             shift = (run['bottom'] - base['bottom']) - .2 * (run['size'] - size)
             if .14 * size <= abs(shift) <= .65 * size:
+                if 'sign' in run:
+                    sign = run['sign']
+                    sign_shift = sign['bottom'] - base['bottom'] - .2 * (sign['size'] - size)
+                    if sign_shift * shift <= 0 or not .14 * size <= abs(sign_shift) <= .9 * size:
+                        continue
                 anchors.append((base['top'], 'sup' if shift < 0 else 'sub'))
         if len(anchors) == 1:
             for char in run['chars']:

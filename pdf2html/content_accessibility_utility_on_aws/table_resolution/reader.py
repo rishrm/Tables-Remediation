@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import re
 from bs4 import BeautifulSoup
 
+from .glyph_encoding import table_characters
 from .html_tables import table_html
 from .printed_rules import printed_header
 from .table_structure import detect_page
@@ -39,14 +40,11 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
             printed = printed_header(page, table)
             if printed and printed.overlaps_artwork:
                 raise ValueError('An image overlaps the ruled table. Check the source artwork.')
-            html = table_html(table, page.chars, page.page_number, first_row_is_header, row_headers,
-                              printed_header=bool(printed))
+            chars = table_characters(page, a)
+            html = table_html(table, chars, page.page_number, first_row_is_header, row_headers,
+                              printed_header=printed)
             left, top, right, _ = a
-            if printed:
-                fragment = BeautifulSoup(html, 'html.parser')
-                fragment.caption.string = printed.caption
-                html = str(fragment)
-            elif top > page.bbox[1]+1:
+            if not printed and top > page.bbox[1]+1:
                 band = page.within_bbox((page.bbox[0], max(page.bbox[1],top-40), page.bbox[2],top))
                 captions = [line['text'] for line in band.extract_text_lines(return_chars=False)
                             if abs(line['x0']-left) <= 12 and line['x1'] <= right+2

@@ -8,6 +8,7 @@ import unicodedata
 from bs4 import BeautifulSoup
 import pdfplumber
 
+from .glyph_encoding import table_characters
 from .html_tables import table_html
 from .printed_rules import printed_header
 from .table_structure import detect_page
@@ -173,7 +174,8 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
             local = [line for line in local if any(
                 bbox[1] <= span['origin'][1] <= bbox[3] for span in line['spans'] if span['text'].strip())]
         try:
-            markup = table_html(table, source.chars, page.number + 1, None, None, printed_header=bool(printed))
+            chars = table_characters(source, table['bbox'])
+            markup = table_html(table, chars, page.number + 1, None, None, printed_header=printed)
         except ValueError as error:
             findings.append(dict(status='needs_review', bbox=bbox, reason=str(error)))
             continue
@@ -181,8 +183,6 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
         if not tag.thead and table['method'] != 'lines':
             continue  # Uncertain alignment without printed cell boundaries.
         tag['data-local-table'] = 'resolved'
-        if printed:
-            tag.caption.string = printed.caption
         if not attach_source_lines(tag, bbox, local, lines, recovered, caption_box):
             findings.append(dict(status='needs_review', bbox=bbox,
                                  reason='Converted cells do not account for the source text.'))
