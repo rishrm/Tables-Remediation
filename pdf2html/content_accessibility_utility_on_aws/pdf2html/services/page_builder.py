@@ -11,9 +11,7 @@ using page indices and reading order to ensure correct page generation.
 import os
 import logging
 import shutil
-from bs4 import BeautifulSoup
-from typing import Dict, List, Any
-import hashlib
+from typing import Dict, Any
 
 # Set up module-level logger
 logger = logging.getLogger(__name__)
@@ -98,127 +96,6 @@ def handle_image_element(element_tag, element, output_dir):
     return fixed_count > 0
 
 
-def identify_duplicate_html_elements(html_content: str) -> List[Dict[str, Any]]:
-    """
-    Identify potentially duplicated HTML elements in the content.
-
-    Args:
-        html_content: The HTML content to parse and check for duplicates
-
-    Returns:
-        List of dictionaries containing information about duplicate elements
-    """
-    if not html_content:
-        return []
-
-    soup = BeautifulSoup(html_content, "html.parser")
-
-    # Find all significant elements that might be duplicated
-    significant_elements = soup.find_all(
-        ["p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "table", "ul", "ol"]
-    )
-
-    # Dictionary to track elements by their content signature
-    element_map = {}
-    duplicates = []
-
-    for idx, element in enumerate(significant_elements):
-        # Create a signature based on text content and tag type
-        # Strip whitespace to normalize comparison
-        element_text = element.get_text().strip()
-
-        # Skip empty elements
-        if not element_text:
-            continue
-
-        # Create a signature that includes tag name and content
-        signature = f"{element.name}:{element_text}"
-
-        # Hash longer content for efficiency
-        if len(signature) > 100:
-            signature = hashlib.md5(
-                signature.encode(), usedforsecurity=False
-            ).hexdigest()
-
-        # Check if we've seen this element before
-        if signature in element_map:
-            # Found a duplicate
-            duplicates.append(
-                {
-                    "first_occurrence": element_map[signature],
-                    "duplicate_idx": idx,
-                    "element_type": element.name,
-                    "element_text": (
-                        element_text[:100] + "..."
-                        if len(element_text) > 100
-                        else element_text
-                    ),
-                    "html": str(element),
-                }
-            )
-        else:
-            element_map[signature] = idx
-
-    if duplicates:
-        logger.debug(f"Found {len(duplicates)} potentially duplicated HTML elements")
-
-    return duplicates
-
-
-def remove_duplicate_html_elements(
-    html_content: str, duplicates: List[Dict[str, Any]]
-) -> str:
-    """
-    Remove duplicate HTML elements from the content based on identified duplicates.
-
-    Args:
-        html_content: The original HTML content
-        duplicates: List of dictionaries with information about duplicate elements
-
-    Returns:
-        The cleaned HTML content with duplicates removed
-    """
-    if not html_content or not duplicates:
-        return html_content
-
-    soup = BeautifulSoup(html_content, "html.parser")
-
-    # Find all significant elements
-    significant_elements = soup.find_all(
-        ["p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "table", "ul", "ol"]
-    )
-
-    # Sort duplicates in reverse order to avoid index shifting when removing elements
-    duplicates_sorted = sorted(
-        duplicates, key=lambda x: x["duplicate_idx"], reverse=True
-    )
-
-    elements_removed = 0
-    for duplicate in duplicates_sorted:
-        try:
-            duplicate_idx = duplicate["duplicate_idx"]
-
-            # Make sure the index is valid
-            if duplicate_idx < len(significant_elements):
-                element_to_remove = significant_elements[duplicate_idx]
-
-                # Double-check this is the right element by comparing HTML content
-                if str(element_to_remove) == duplicate["html"]:
-                    element_to_remove.decompose()
-                    elements_removed += 1
-                else:
-                    logger.warning(
-                        f"Element mismatch during duplicate removal: {duplicate['element_text'][:50]}"
-                    )
-        except Exception as e:
-            logger.error(f"Error removing duplicate element: {e}")
-
-    if elements_removed > 0:
-        logger.debug(f"Removed {elements_removed} duplicate elements from HTML content")
-
-    return str(soup)
-
-
 def build_html_data(
     result_data: Dict[str, Any], output_dir: str, is_single_page: bool = False
 ) -> Dict[str, Any]:
@@ -240,37 +117,19 @@ def build_html_data(
     html_output_dir = os.path.join(output_dir, "extracted_html")
     os.makedirs(html_output_dir, exist_ok=True)
 
-    # Get the total number of pages
-    num_pages = len(result_data.get("pages", []))
-
-    # Track elements we've already processed to avoid duplicates
-    processed_pages = set()
-
-    # Process each page
-    for i in range(num_pages):
-        # Build the page HTML
-        page_html = result_data["pages"][i].get("representation", {}).get("html", "")
-        if not page_html:
+    # A provider page can represent separate cells as identical paragraphs, even
+    # without a <table>. Keep every occurrence until the source PDF is reconciled.
+    page_fragments = []
+    for i, page in enumerate(result_data.get("pages", [])):
+        fragment = (page.get("representation") or {}).get("html") or ""
+        if not fragment:
             logger.warning(f"Page {i+1} has no HTML representation")
-            continue
-
-        # Check for duplicated elements in the page
-        duplicates = identify_duplicate_html_elements(page_html)
-        if duplicates:
-            logger.warning(f"Page {i+1} contains {len(duplicates)} duplicated elements")
-            # Clean the HTML by removing duplicates
-            page_html = remove_duplicate_html_elements(page_html, duplicates)
-            # Update the page HTML in the result data
-            result_data["pages"][i]["representation"]["html"] = page_html
-
-        processed_pages.add(i)
+        page_fragments.append(fragment)
 
     if not is_single_page:
-        for i in processed_pages:
-            # Get the page HTML
-            page_html = (
-                result_data["pages"][i].get("representation", {}).get("html", "")
-            )
+        for i, page_html in enumerate(page_fragments):
+            if not page_html:
+                continue
             # Create individual page HTML file
             page_file_path = os.path.join(html_output_dir, f"page-{i}.html")
             try:
@@ -311,25 +170,14 @@ def build_html_data(
             "<nav><ul>"
         ]
         pages = []
-        for i in range(num_pages):
-            page_html = (
-                result_data["pages"][i].get("representation", {}).get("html", "")
-            )
+        for i, page_html in enumerate(page_fragments):
             menu_link = f'<li><a href="#page-{i}">Page {i+1}</a></li>'
             combined_html_parts.append(menu_link)
-
-            duplicates = identify_duplicate_html_elements(page_html)
-            if duplicates:
-                logger.warning(
-                    f"Page {i+1} contains {len(duplicates)} duplicated elements in combined view"
-                )
-                # Clean the HTML by removing duplicates
-                page_html = remove_duplicate_html_elements(page_html, duplicates)
 
             pages.append(f'<div id="page-{i}" class="page">')
             pages.append(page_html)
             pages.append("</div>")
-            if i < num_pages - 1:
+            if i < len(page_fragments) - 1:
                 pages.append('<div class="page-break"></div>')
 
         combined_html_parts.append("</ul></nav>")
