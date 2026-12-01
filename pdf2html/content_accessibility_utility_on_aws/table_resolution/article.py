@@ -10,7 +10,7 @@ import pdfplumber
 
 from .glyph_encoding import table_characters
 from .html_tables import table_html
-from .printed_rules import printed_header
+from .printed_rules import align_printed_grid
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -138,13 +138,13 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
         return recovered, findings
     images = page.get_image_info()
     links = [link['from'] for link in page.get_links()]
-    for table in tables:
+    for candidate in tables:
+        table, printed = align_printed_grid(source, candidate)
         bbox = _reader_box(table['bbox'], visible)
         if bbox is None:
             continue
         if any(overlaps(bbox, old['bbox']) for old in existing + recovered):
             continue
-        printed = printed_header(source, table)
         rule_boxes = [_reader_box(rule, visible) for rule in printed.rules] if printed else []
         rule_images = [im for im in images if _rule_image(im, rule_boxes)]
         if printed and any(sum(_rule_image(im, [rule]) for im in rule_images) != 1 for rule in rule_boxes):
@@ -187,7 +187,9 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
             findings.append(dict(status='needs_review', bbox=bbox,
                                  reason='Converted cells do not account for the source text.'))
             continue
+        top_row = tag.tr.find_all(['th', 'td'], recursive=False)
+        rendered_columns = sum(int(cell.get('colspan', 1)) for cell in top_row)
         findings.append(dict(status='structured_needs_review', bbox=bbox,
                              method=table['method'], rows=table['row_count'],
-                             columns=table['column_count'], caption=tag.caption.get_text()))
+                             columns=rendered_columns, caption=tag.caption.get_text()))
     return recovered, findings

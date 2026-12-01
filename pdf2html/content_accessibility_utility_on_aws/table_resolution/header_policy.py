@@ -72,7 +72,7 @@ def _check_printed_line(chars):
     return scripts
 
 
-def validate_printed_header(table, cells, values, groups, *, wrapped=None, comparison=False):
+def validate_printed_header(table, cells, values, groups, *, wrapped=None, comparison=False, grouped=False):
     """Validate cell ownership and the untagged column labels against independent evidence."""
     if (table['row_count'] < 2 or table['column_count'] < 2 or
             len(cells) != table['row_count'] * table['column_count'] or
@@ -85,7 +85,7 @@ def validate_printed_header(table, cells, values, groups, *, wrapped=None, compa
         key = cell['id']
         chars = groups[key]
         if not values[key].strip():
-            if cell['row'] == 0:
+            if cell['row'] == 0 and not (grouped and cell['column'] == 0):
                 raise ValueError('The printed header band contains an empty column label.')
             continue
         if cell['row'] > 0:
@@ -98,7 +98,7 @@ def validate_printed_header(table, cells, values, groups, *, wrapped=None, compa
             label = extract_text([ch for ch in chars if id(ch) not in scripts],
                                  x_tolerance_ratio=.15, y_tolerance=3)
         labels.append(label.strip())
-    if not comparison:
+    if not (comparison or grouped):
         record_like = any(re.fullmatch(r'.+?[ -]+(?:[A-Z]|[0-9]+)', label) for label in labels)
         if record_like or not plausible_labels(labels):
             raise ValueError('The printed band does not establish a row of column labels.')

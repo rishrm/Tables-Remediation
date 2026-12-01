@@ -6,6 +6,7 @@ from unittest import TestCase
 from bs4 import BeautifulSoup
 import pymupdf
 
+from content_accessibility_utility_on_aws.table_resolution.document import insert_tables
 from test_table_resolution import convert_provider_page, fixture
 
 
@@ -34,6 +35,20 @@ class DocumentMatchingTests(TestCase):
         for row in table.select('tbody tr'):
             headers = [table.find('th', id=ref).text for ref in row.td['headers']]
             self.assertEqual(headers, ['Value', row.th.text])
+
+    def test_rowgroup_header_must_cover_the_same_body_rows(self):
+        first = '<tr><th scope="rowgroup">North</th><td>6</td></tr><tr><td></td><td>4</td></tr>'
+        second = '<tr><th scope="rowgroup">South</th><td>5</td></tr><tr><td></td><td>8</td></tr>'
+        grouped = f'<tbody>{first}</tbody><tbody>{second}</tbody>'
+        caption = '<caption>Table 1. Counts</caption>'
+        local = f'<div><table>{caption}{grouped}</table></div>'
+        for provider, expected in [(grouped, 1), (f'<tbody>{first}{second}</tbody>', 2)]:
+            with self.subTest(expected_tables=expected):
+                soup = BeautifulSoup(f'<body><table>{caption}{provider}</table></body>', 'html.parser')
+                insert_tables(soup.body, [local], soup)
+                self.assertEqual(len(soup.select('table')), expected)
+                if expected == 2:
+                    self.assertEqual(len(soup.select('details table > tbody')), 2)
 
     def test_different_rows_or_column_spans_keep_reconstructed_grid_available(self):
         alternate_rows = ('<tr><th scope="col">Gene</th><th scope="col">Value</th><th scope="col">Gene-A</th></tr>'

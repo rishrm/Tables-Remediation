@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 from .glyph_encoding import table_characters
 from .html_tables import table_html
-from .printed_rules import printed_header
+from .printed_rules import align_printed_grid
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -29,7 +29,8 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
                 f'role="region" aria-label="Table on PDF page {page.page_number}">'
                 + record['html'] + '</div>')
         result.add_table(html, record['bbox'])
-    for table in detect_page(page, line_settings=line_settings)['tables']:
+    for candidate in detect_page(page, line_settings=line_settings)['tables']:
+        table, printed = align_printed_grid(page, candidate)
         a = table['bbox']
         if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
                for b in (r['bbox'] for r in tagged)):
@@ -37,7 +38,6 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
         # Namespace generated HTML IDs independently of the detector's JSON IDs.
         table['id'] = 'local-table-' + table['id']
         try:
-            printed = printed_header(page, table)
             if printed and printed.overlaps_artwork:
                 raise ValueError('An image overlaps the ruled table. Check the source artwork.')
             chars = table_characters(page, a)

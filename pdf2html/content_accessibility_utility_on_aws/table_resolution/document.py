@@ -21,13 +21,23 @@ def _table_signature(table):
     if any(c.group is not table and
            (c.group.name not in {'thead', 'tbody', 'tfoot'} or c.group.parent is not table) for c in cells):
         return None
+    group_bounds = {}
+    for index, row in enumerate(table.find_all('tr')):
+        bounds = group_bounds.setdefault(id(row.parent), [index, index + 1])
+        bounds[1] = index + 1
+
     result = []
     for cell in cells:
         tag = cell.tag
         scope = tag.get('scope')
         if tag.name == 'th' and not scope and cell.group.name == 'thead':
             scope = 'col'
-        result.append((cell.rows, cell.columns, tag.name, scope,
+        group_rows = None
+        if tag.name == 'th' and scope == 'rowgroup':
+            if cell.group is table:
+                return None  # No explicit row group establishes this heading's coverage.
+            group_rows = tuple(group_bounds[id(cell.group)])
+        result.append((cell.rows, cell.columns, tag.name, scope, group_rows,
                        cell_text_key(tag, case_sensitive=True)))
     return tuple(result)
 

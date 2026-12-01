@@ -7,6 +7,8 @@ from pdfplumber.utils import extract_words
 
 from .cell_text import OVERBARS, fold_overbars, render_cell
 from .header_policy import captioned_comparison, inferred_header_rows, validate_printed_header
+from .grouped_grid import repair_grouped_columns
+from .grouped_headers import grouped_header_plan
 from .printed_rules import PrintedHeader
 from .wrapped_rows import repair_wrapped_rows
 
@@ -82,6 +84,10 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     groups = assign_characters(table, characters)
     wrapped = {}
     if printed_header:
+        corrected = repair_grouped_columns(table, groups)
+        if corrected is not table:
+            table = corrected
+            groups = assign_characters(table, characters)
         table, wrapped = repair_wrapped_rows(table, groups)
         if wrapped:
             groups = assign_characters(table, characters)
@@ -92,10 +98,12 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
     printed = printed_header if isinstance(printed_header, PrintedHeader) else None
     comparison = bool(printed and captioned_comparison(cells, values, printed.caption))
+    grouping = grouped_header_plan(table, cells, values, printed)
     infer_headers = header_rows is None
     if infer_headers:
         if printed_header:
-            header_rows = validate_printed_header(table, cells, values, groups, wrapped=wrapped, comparison=comparison)
+            header_rows = validate_printed_header(table, cells, values, groups, wrapped=wrapped,
+                                                  comparison=comparison, grouped=grouping is not None)
         else:
             header_rows = inferred_header_rows(cells, values, groups)
     if not 0 <= header_rows < table['row_count']:
@@ -104,6 +112,9 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
         if cell['row'] < header_rows < cell['row'] + cell['row_span']:
             raise ValueError('A merged cell crosses the selected header/body boundary.')
     columns = [c for c in cells if c['row'] < header_rows]
+    # Explicit first-column settings retain their normal meaning.
+    if row_headers is not None or header_rows != 1:
+        grouping = None
     if row_headers is None:
         first = next((c for c in columns if c['column'] == 0 and c['column_span'] == 1), None)
         row_headers = bool(first and (comparison or values[first['id']].strip().casefold() in
@@ -113,6 +124,9 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     sections = [c for c in cells if c['row'] >= max(1, header_rows) and c['column'] == 0
                 and c['column_span'] == table['column_count'] and c['row_span'] == 1]
     header_ids = {c['id'] for c in columns + row_labels + sections if values[c['id']].strip()}
+    group_headers = set(grouping.starts.values()) if grouping else set()
+    identifier_headers = {key for keys in grouping.row_headers.values() for key in keys} if grouping else set()
+    header_ids.update(group_headers | identifier_headers)
     label = f'Table on PDF page {page_number}'
     status = 'data-reader-headers-repaired=""' if header_rows else 'data-local-header-status="unconfirmed"'
     caption_html = f'{label} · {table["column_count"]} columns'
@@ -125,6 +139,8 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     else:
         result.append('<tbody>')
     section_starts = {c['row'] for c in sections}
+    if grouping:
+        section_starts.update(grouping.starts)
     for row in range(table['row_count']):
         if header_rows and row == header_rows:
             result.append('</thead><tbody>')
@@ -139,7 +155,9 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
                      f'colspan="{cell["column_span"]}"']
             if cell in columns and is_header and cell['column_span'] == 1:
                 attrs.append('scope="col"')
-            elif cell in row_labels and is_header:
+            elif key in group_headers:
+                attrs.append('scope="rowgroup"')
+            elif key in identifier_headers or (cell in row_labels and is_header):
                 attrs.append('scope="row"')
             refs = [c for c in columns if c['row'] < row and
                     max(c['column'], cell['column']) < min(c['column'] + c['column_span'],
@@ -148,7 +166,12 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
                 refs += [c for c in row_labels if c['row'] <= row < c['row'] + c['row_span']]
                 preceding = [c for c in sections if c['row'] < row]
                 refs += preceding[-1:]
-            refs = [f'{prefix}-{c["id"]}' for c in refs if c['id'] != key and c['id'] in header_ids]
+            refs = [c['id'] for c in refs if c['id'] != key and c['id'] in header_ids]
+            if grouping and row >= header_rows and key not in group_headers:
+                refs.append(grouping.group_for_row[row])
+                if key not in identifier_headers and cell['column'] > 0:
+                    refs.extend(grouping.row_headers[row])
+            refs = [f'{prefix}-{ref}' for ref in refs]
             if refs:
                 attrs.append(f'headers="{" ".join(refs)}"')
             if cell in sections:

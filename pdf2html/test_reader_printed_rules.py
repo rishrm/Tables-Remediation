@@ -8,9 +8,10 @@ import pdfplumber
 import pymupdf
 
 from content_accessibility_utility_on_aws.table_resolution.article import resolve_article_tables
-from content_accessibility_utility_on_aws.table_resolution.printed_rules import printed_header
+from content_accessibility_utility_on_aws.table_resolution.printed_rules import align_printed_grid, printed_header
 from content_accessibility_utility_on_aws.table_resolution.reader import resolve_page
 from content_accessibility_utility_on_aws.table_resolution.table_structure import structure_from_cells
+from test_reader_wrapped_comparison import comparison_pdf
 
 
 def fixture(*, levels=(100, 120, 160), caption='Table 1', picture=False, wrapped=False, title='Sample measurements'):
@@ -96,6 +97,28 @@ class PrintedRuleReaderTests(TestCase):
                         {'levels': (100, 120, 140, 160)}, {'caption': 'Figure 1'}):
             with self.subTest(options=options), pdfplumber.open(BytesIO(fixture(**options))) as source:
                 self.assertIsNone(printed_header(source.pages[0], table))
+
+    def test_ink_bounds_expand_only_to_a_nearby_captioned_rule_frame(self):
+        xs = (43, 160, 260, 355)
+        for title, y0, expect_match in [('Table 1. Materials', 104, True),
+                                        ('Figure 1. Materials', 104, False),
+                                        ('Table 1. Materials', 115, False)]:
+            with self.subTest(title=title, y0=y0):
+                data, _ = comparison_pdf(title)
+                ys = (y0, 134, 169.5, 187.5, 217, 237)
+                boxes = [(a, top, b, bottom) for top, bottom in zip(ys, ys[1:])
+                         for a, b in zip(xs, xs[1:])]
+                detected = structure_from_cells(boxes, 'img2table')
+                with pdfplumber.open(BytesIO(data)) as source:
+                    corrected, header = align_printed_grid(source.pages[0], detected)
+                self.assertEqual(header is not None, expect_match)
+                self.assertEqual(detected['bbox'], [43, y0, 355, 237])
+                if expect_match:
+                    self.assertEqual(corrected['x_boundaries'], [40, 160, 260, 360])
+                    self.assertEqual(corrected['y_boundaries'], [100.25, 132.25, 169.5, 187.5, 217, 239.25])
+                    self.assertEqual(corrected['cells'][0]['bbox'], [40, 100.25, 160, 132.25])
+                else:
+                    self.assertIs(corrected, detected)
 
     def test_picture_or_multiple_lines_in_one_cell_stops_replacement(self):
         for options in ({'picture': True}, {'wrapped': True}):
