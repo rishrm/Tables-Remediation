@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 
 from .glyph_encoding import table_characters
 from .html_tables import table_html
+from .multipart_grid import multipart_tables
 from .printed_rules import align_printed_grid
 from .table_structure import detect_page
 from .tagged import tagged_tables
@@ -21,22 +22,30 @@ class PageTables:
         self.bounds.append(tuple(bbox))
 
 
+def candidate_grids(page, detected):
+    """Try independently captioned panels before possibly partial detector grids."""
+    yield from multipart_tables(page)
+    for candidate in detected:
+        yield align_printed_grid(page, candidate)
+
+
 def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_settings=None):
     result = PageTables()
     tagged = tagged_tables(page)
+    claimed_bounds = [record['bbox'] for record in tagged]
     for record in tagged:
         html = ('<div class="table-scroll" style="overflow-x:auto" tabindex="0" '
                 f'role="region" aria-label="Table on PDF page {page.page_number}">'
                 + record['html'] + '</div>')
         result.add_table(html, record['bbox'])
-    for candidate in detect_page(page, line_settings=line_settings)['tables']:
-        table, printed = align_printed_grid(page, candidate)
+    detected = detect_page(page, line_settings=line_settings)['tables']
+    for table, printed in candidate_grids(page, detected):
         a = table['bbox']
         if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
-               for b in (r['bbox'] for r in tagged)):
+               for b in claimed_bounds):
             continue
         # Namespace generated HTML IDs independently of the detector's JSON IDs.
-        table['id'] = 'local-table-' + table['id']
+        table = dict(table, id='local-table-' + table['id'])
         try:
             if printed and printed.overlaps_artwork:
                 raise ValueError('An image overlaps the ruled table. Check the source artwork.')
@@ -54,6 +63,8 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
                     fragment.caption.string = captions[0]
                     html = str(fragment)
             result.add_table(html, a)
+            if table.get('multipart_layout'):
+                claimed_bounds.append(a)
         except ValueError as error:
             result.review.append(f'Page {page.page_number}: {error}')
     return result

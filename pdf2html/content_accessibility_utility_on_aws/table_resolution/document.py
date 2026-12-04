@@ -9,7 +9,7 @@ import pdfplumber
 from pdfplumber.utils import extract_text
 
 from .continuation import carry_continuation_headers, cell_text_key
-from .header_links import cell_grid
+from .header_links import cell_grid, declared_column_groups
 from .reader import resolve_page
 
 
@@ -26,18 +26,29 @@ def _table_signature(table):
         bounds = group_bounds.setdefault(id(row.parent), [index, index + 1])
         bounds[1] = index + 1
 
+    column_groups = declared_column_groups(table)
     result = []
     for cell in cells:
         tag = cell.tag
         scope = tag.get('scope')
         if tag.name == 'th' and not scope and cell.group.name == 'thead':
             scope = 'col'
-        group_rows = None
+        scope_bounds = None
         if tag.name == 'th' and scope == 'rowgroup':
             if cell.group is table:
                 return None  # No explicit row group establishes this heading's coverage.
-            group_rows = tuple(group_bounds[id(cell.group)])
-        result.append((cell.rows, cell.columns, tag.name, scope, group_rows,
+            scope_bounds = tuple(group_bounds[id(cell.group)])
+        elif tag.name == 'th' and scope == 'colgroup':
+            group = next((g for g in column_groups if cell.columns.start in g), None)
+            if group is None or cell.columns.stop > group.stop:
+                return None
+            scope_bounds = (group.start, group.stop)
+        # Repeated printed labels can carry different source-backed qualifiers,
+        # such as first-order and second-order measurements.
+        qualifier = ' '.join(tag.get('aria-label', '').split()) if tag.name == 'th' else ''
+        if qualifier and qualifier == ' '.join(tag.get_text().split()):
+            qualifier = ''
+        result.append((cell.rows, cell.columns, tag.name, scope, scope_bounds, qualifier,
                        cell_text_key(tag, case_sensitive=True)))
     return tuple(result)
 

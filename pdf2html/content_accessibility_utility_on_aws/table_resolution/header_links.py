@@ -54,7 +54,7 @@ def cell_grid(table):
     return cells
 
 
-def _declared_column_groups(table):
+def declared_column_groups(table):
     groups = []
     start = 0
     for group in table.find_all("colgroup", recursive=False):
@@ -74,7 +74,7 @@ def _declared_column_groups(table):
 def _association_plan(table, cells, ids):
     """Derive links from declared scopes and logical positions before mutating HTML."""
     by_col, by_row, by_group = defaultdict(list), defaultdict(list), defaultdict(list)
-    column_groups = _declared_column_groups(table)
+    column_groups = declared_column_groups(table)
     width = max(c.columns.stop for c in cells)
     unscoped = set()
     for cell, header_id in ids.items():

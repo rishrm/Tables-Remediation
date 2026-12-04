@@ -10,7 +10,7 @@ import pdfplumber
 
 from .glyph_encoding import table_characters
 from .html_tables import table_html
-from .printed_rules import align_printed_grid
+from .reader import candidate_grids
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -133,13 +133,12 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
     if visible is None:
         return recovered, findings
     lines = [line for block in blocks for line in block.get('lines', [])]
-    tables = detect_page(source)['tables']
-    if not tables:
+    grids = list(candidate_grids(source, detect_page(source)['tables']))
+    if not grids:
         return recovered, findings
     images = page.get_image_info()
     links = [link['from'] for link in page.get_links()]
-    for candidate in tables:
-        table, printed = align_printed_grid(source, candidate)
+    for table, printed in grids:
         bbox = _reader_box(table['bbox'], visible)
         if bbox is None:
             continue

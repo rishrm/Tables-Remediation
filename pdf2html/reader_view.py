@@ -1,4 +1,5 @@
 """Deterministic reading layout with optional, bounded heading classification."""
+from collections import Counter
 import json
 import base64
 import hashlib
@@ -217,11 +218,18 @@ def render_reader(path, title, pdf_path=None):
         layout['class'] = 'reader-layout solo'
     for wrapper in list(article.select('.reader-table')):
         wrapper.unwrap()
-    for i, table in enumerate(article.find_all('table'), 1):
-        wrapper = out.new_tag('div', attrs={'class': 'reader-table', 'role': 'region', 'aria-label': f'Table {i}', 'tabindex': '0'})
-        table.wrap(wrapper)
-    # Include article IDs when checking header targets against the whole document.
     layout.append(article)
+    id_counts = Counter(node['id'] for node in out.select('[id]'))
+    for i, table in enumerate(article.find_all('table'), 1):
+        attrs = {'class': 'reader-table', 'role': 'region', 'tabindex': '0'}
+        caption = table.find('caption', recursive=False)
+        caption_id = caption.get('id') if caption else None
+        if caption_id and id_counts[caption_id] == 1 and caption.get_text(strip=True):
+            attrs['aria-labelledby'] = caption_id
+        else:
+            attrs['aria-label'] = f'Table {i}'
+        wrapper = out.new_tag('div', attrs=attrs)
+        table.wrap(wrapper)
     normalize_section_headings(article)
     polish_document(out, article, source_urls(pdf_path))
     add_document_links(out, article)

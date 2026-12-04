@@ -41,10 +41,13 @@ def inferred_header_rows(cells, values, groups):
         [values[c['id']] for c in top], weight(top), weight(body)))
 
 
+COMPARISON_AXES = {'chemical formula', 'compound', 'sample', 'material'}
+
+
 def captioned_comparison(cells, values, caption):
     """The caption names the individual specimens in the ruled header band."""
     labels = [values[c['id']].strip() for c in cells if c['row'] == 0]
-    if len(labels) < 3 or labels[0].casefold() not in {'chemical formula', 'compound', 'sample', 'material'}:
+    if len(labels) < 3 or labels[0].casefold() not in COMPARISON_AXES:
         return False
     specimens = labels[1:]
     if (len(set(specimens)) != len(specimens)

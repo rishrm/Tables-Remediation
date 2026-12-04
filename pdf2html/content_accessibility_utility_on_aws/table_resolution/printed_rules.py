@@ -36,6 +36,14 @@ def _rule_frame(page, table, tolerance):
     return boxes, {key for _, key in rules}
 
 
+def caption_content(lines):
+    """Render each source glyph once, even when a line map expands a ligature."""
+    box = (min(line['x0'] for line in lines), lines[0]['top'],
+           max(line['x1'] for line in lines), lines[-1]['bottom'])
+    parts = [render_cell(list({id(ch): ch for ch in line['chars']}.values())) for line in lines]
+    return ' '.join(text for text, _ in parts), ' '.join(html for _, html in parts), box
+
+
 def printed_header(page, table):
     """Look for a numbered caption and full-width top, header and bottom rules."""
     frame = _rule_frame(page, table, 2)
@@ -59,15 +67,10 @@ def printed_header(page, table):
     if not re.match(r'^Table\s+\d+\b', caption[0]['text'], re.I) or any(
             abs(line['x0'] - left) > 4 for line in caption):
         return None
-    box = (min(line['x0'] for line in caption), caption[0]['top'],
-           max(line['x1'] for line in caption), caption[-1]['bottom'])
     overlaps_artwork = any(id(im) not in matched_images and im['x0'] < right and im['x1'] > left
                            and im['top'] < bottom and im['bottom'] > top for im in page.images)
-    # A ligature expanded into multiple letters can occur several times in
-    # pdfplumber's line map. Render each original glyph object exactly once.
-    rendered = [render_cell(list({id(ch): ch for ch in line['chars']}.values())) for line in caption]
-    return PrintedHeader(' '.join(text for text, _ in rendered), box, rules, overlaps_artwork,
-                         caption_html=' '.join(html for _, html in rendered))
+    text, html, box = caption_content(caption)
+    return PrintedHeader(text, box, rules, overlaps_artwork, caption_html=html)
 
 
 def align_printed_grid(page, table):

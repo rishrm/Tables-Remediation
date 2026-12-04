@@ -9,6 +9,7 @@ from .cell_text import OVERBARS, fold_overbars, render_cell
 from .header_policy import captioned_comparison, inferred_header_rows, validate_printed_header
 from .grouped_grid import repair_grouped_columns
 from .grouped_headers import grouped_header_plan
+from .multipart_headers import render_multipart_table
 from .printed_rules import PrintedHeader
 from .wrapped_rows import repair_wrapped_rows
 
@@ -83,7 +84,17 @@ def _render_lines(lines, assigned):
 def table_html(table, characters, page_number, header_rows=None, row_headers=False, *, printed_header=False):
     groups = assign_characters(table, characters)
     wrapped = {}
-    if printed_header:
+    multipart = table.get('multipart_layout')
+    if multipart:
+        for key, cuts in table['multipart_line_cuts'].items():
+            lines = [[] for _ in range(len(cuts) + 1)]
+            for ch in groups[key]:
+                center = (ch['top'] + ch['bottom']) / 2
+                lines[bisect_right(cuts, center)].append(ch)
+            if any(not any(ch['text'].strip() for ch in line) for line in lines):
+                raise ValueError('A multipart cell contains an unsupported line break.')
+            wrapped[key] = lines
+    elif printed_header:
         corrected = repair_grouped_columns(table, groups)
         if corrected is not table:
             table = corrected
@@ -94,6 +105,9 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     prefix = table['id']
     rendered = {key: _render_lines(wrapped[key], chars) if key in wrapped else render_cell(chars)
                 for key, chars in groups.items()}
+    if multipart and header_rows is None:
+        return render_multipart_table(table, rendered, groups, printed_header,
+                                      row_headers=row_headers is not False)
     values = {key: text for key, (text, _) in rendered.items()}
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
     printed = printed_header if isinstance(printed_header, PrintedHeader) else None
