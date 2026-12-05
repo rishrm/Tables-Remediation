@@ -92,7 +92,7 @@ def repair_tables(soup, article):
             previous = None
         if table.parent and 'reader-table' in table.parent.get('class', []):
             previous = table.parent.find_previous_sibling()
-        if previous and previous.name == 'p' and re.match(r'^Table\s+\d+[.:\s]', previous.get_text(' ', strip=True), re.I):
+        if not table.has_attr('data-ruled-panel') and previous and previous.name == 'p' and re.match(r'^Table\s+\d+[.:\s]', previous.get_text(' ', strip=True), re.I):
             old_caption_id = table.caption.get("id") if table.caption else None
             if table.caption:
                 table.caption.decompose()

@@ -21,6 +21,9 @@ def _label_parts(node, script=None):
     for child in node.children:
         if type(child) is NavigableString:
             yield script, str(child)
+        elif child.name == 'msubsup' and len(child.find_all(recursive=False)) == 3:
+            for part, role in zip(child.find_all(recursive=False), (script, 'sub', 'sup')):
+                yield from _label_parts(part, role)
         elif child.name == 'br':
             yield None, ' '
         elif child.name in ('div', 'li', 'p'):
@@ -123,7 +126,7 @@ def _assign_id(cell, base, ids):
 
 
 def _carry(soup, source, target, page_number, number, ids):
-    if target.find("table") or source.find("table"):
+    if target.has_attr("data-ruled-panel") or target.find("table") or source.find("table"):
         return
     columns = _simple_col_headers(source)
     if not columns:

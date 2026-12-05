@@ -7,6 +7,7 @@ from .glyph_encoding import table_characters
 from .html_tables import table_html
 from .multipart_grid import multipart_tables
 from .printed_rules import align_printed_grid
+from .section_panels import section_panels
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -38,6 +39,13 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
                 f'role="region" aria-label="Table on PDF page {page.page_number}">'
                 + record['html'] + '</div>')
         result.add_table(html, record['bbox'])
+    panels = section_panels(page, column_headers=first_row_is_header, row_headers=row_headers)
+    for panel in panels:
+        a = panel.box
+        if any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1] for b in claimed_bounds):
+            continue
+        result.add_table(panel.html, a)
+        claimed_bounds.append(a)
     detected = detect_page(page, line_settings=line_settings)['tables']
     for table, printed in candidate_grids(page, detected):
         a = table['bbox']
@@ -67,4 +75,8 @@ def resolve_page(page, *, first_row_is_header=None, row_headers=None, line_setti
                 claimed_bounds.append(a)
         except ValueError as error:
             result.review.append(f'Page {page.page_number}: {error}')
+    if panels and result.tables:
+        ordered = sorted(zip(result.bounds, result.tables), key=lambda item: (item[0][1], item[0][0]))
+        result.bounds = [box for box, _ in ordered]
+        result.tables = [html for _, html in ordered]
     return result

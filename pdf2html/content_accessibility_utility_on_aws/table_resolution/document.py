@@ -54,6 +54,8 @@ def _table_signature(table):
 
 
 def _table_caption(table):
+    if table.has_attr('data-ruled-panel') and table.get('aria-label'):
+        return ' '.join(table['aria-label'].casefold().split())
     caption = table.find('caption', recursive=False)
     text = ' '.join(caption.get_text(' ', strip=True).casefold().split()) if caption else ''
     if text and not re.fullmatch(r'table on pdf page \d+(?: · \d+ columns)?', text):
@@ -175,8 +177,9 @@ def insert_tables(page, fragments, soup, *, source_page=None, bounds=()):
                 used_ids.add(node['id'])
             if node.has_attr('headers'):
                 node['headers'] = [prefix + ref for ref in node['headers']]
-            if node.has_attr('aria-labelledby'):
-                node['aria-labelledby'] = prefix + node['aria-labelledby']
+            for attr in ('aria-labelledby', 'aria-describedby'):
+                if node.has_attr(attr):
+                    node[attr] = ' '.join(prefix + ref for ref in node[attr].split())
 
         if not any(cell.get_text(strip=True) for cell in wrapper.table.find_all(['td', 'th'])):
             continue
@@ -191,7 +194,7 @@ def insert_tables(page, fragments, soup, *, source_page=None, bounds=()):
         else:
             details = soup.new_tag('details')
             summary = soup.new_tag('summary')
-            summary.string = 'Read reconstructed table: ' + wrapper.caption.get_text(strip=True)
+            summary.string = 'Read reconstructed table: ' + (wrapper.table.get('aria-label') or wrapper.caption.get_text(strip=True))
             details.append(summary)
             details.append(wrapper)
             page.append(details)

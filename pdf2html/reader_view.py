@@ -224,7 +224,9 @@ def render_reader(path, title, pdf_path=None):
         attrs = {'class': 'reader-table', 'role': 'region', 'tabindex': '0'}
         caption = table.find('caption', recursive=False)
         caption_id = caption.get('id') if caption else None
-        if caption_id and id_counts[caption_id] == 1 and caption.get_text(strip=True):
+        if table.has_attr('data-ruled-panel') and table.get('aria-label'):
+            attrs['aria-label'] = table['aria-label']
+        elif caption_id and id_counts[caption_id] == 1 and caption.get_text(strip=True):
             attrs['aria-labelledby'] = caption_id
         else:
             attrs['aria-label'] = f'Table {i}'

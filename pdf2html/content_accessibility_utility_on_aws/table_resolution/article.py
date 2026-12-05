@@ -11,6 +11,7 @@ import pdfplumber
 from .glyph_encoding import table_characters
 from .html_tables import table_html
 from .reader import candidate_grids
+from .section_panels import inventory, section_panels
 from .table_structure import detect_page
 from .tagged import tagged_tables
 
@@ -126,6 +127,45 @@ def _rule_image(image, boxes):
             any(box and all(abs(a - b) < .1 for a, b in zip(box, image['bbox'])) for box in boxes))
 
 
+def _section_replacements(panels, lines, blocks, visible, existing, images, links, decorative):
+    replacements, findings = [], []
+    taken = {key for table in existing for key in table['consumed']}
+    for panel in panels:
+        box = _reader_box(panel.box, visible)
+        if box is None or any(overlaps(box, t['bbox']) for t in existing + replacements):
+            continue
+        rules = [_reader_box(r, visible) for r in panel.rules]
+        aligned = [im for im in images if _rule_image(im, rules)]
+        if (any(sum(_rule_image(im, [r]) for im in aligned) != 1 for r in rules) or
+                any(overlaps(box, im['bbox']) and im not in aligned for im in images) or
+                any(overlaps(box, link) for link in links)):
+            continue
+        local = [line for line in lines if overlaps(box, line['bbox']) and
+                 any(box[1] <= span['origin'][1] < box[3] for span in line['spans'] if span['text'].strip())]
+        # MuPDF can expose an unmapped simple-font byte as a control character.
+        # Count its decoded glyph only with the source font's verified encoding.
+        text = ''.join(panel.codes.get((span['font'].split('+')[-1], ord(c)), c)
+                       for line in local for span in line['spans'] for c in span['text'])
+        ids = {id(line) for line in local}
+        if taken.intersection(ids) or inventory(text) != panel.source_text:
+            findings.append(dict(status='needs_review', bbox=box, reason='Section text does not match the visible source.'))
+            continue
+        tag = BeautifulSoup(panel.html, 'html.parser').table
+        tag['data-local-table'] = 'resolved'
+        replacements.append(dict(bbox=box, html=str(tag), consumed=ids))
+        taken.update(ids)
+        findings.append(dict(status='structured_needs_review', method='section-rules', bbox=box,
+                             rows=panel.rows, columns=panel.columns, caption=panel.name))
+        if decorative is not None:
+            # Text-dictionary block numbers and image-info numbers can diverge.
+            # Match each already verified stencil placement to one block.
+            for rule in rules:
+                owners = [b for b in blocks if b.get('type') == 1 and _rule_image(b, [rule])]
+                if len(owners) == 1:
+                    decorative.add(id(owners[0]))
+    return replacements, findings
+
+
 def resolve_article_tables(source, page, blocks, existing, *, decorative_block_ids=None):
     """Return new tables plus the precise source lines accounted for by each."""
     recovered, findings = [], []
@@ -134,10 +174,13 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
         return recovered, findings
     lines = [line for block in blocks for line in block.get('lines', [])]
     grids = list(candidate_grids(source, detect_page(source)['tables']))
-    if not grids:
+    panels = section_panels(source)
+    if not grids and not panels:
         return recovered, findings
     images = page.get_image_info()
     links = [link['from'] for link in page.get_links()]
+    recovered, findings = _section_replacements(panels, lines, blocks, visible, existing, images, links,
+                                                decorative_block_ids)
     for table, printed in grids:
         bbox = _reader_box(table['bbox'], visible)
         if bbox is None:

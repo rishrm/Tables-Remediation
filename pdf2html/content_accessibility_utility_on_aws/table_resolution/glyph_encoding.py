@@ -9,7 +9,7 @@ from pdfminer.psparser import PSLiteral
 
 
 # Standard mathematical glyph names absent from pdfminer's Adobe glyph list.
-_MATH_NAMES = {'greaterorequalslant': '⩾', 'lessorequalslant': '⩽'}
+_MATH_NAMES = {'greaterorequalslant': '⩾', 'lessorequalslant': '⩽', 'summationtext': '∑'}
 _CID = re.compile(r'\(cid:(\d{1,6})\)')
 
 
@@ -86,5 +86,5 @@ def table_characters(page, bbox):
                 symbol = ''
             if len(symbol) != 1 or unicodedata.category(symbol).startswith('C') or symbol == '\ufffd':
                 raise ValueError('A table glyph has no verified Unicode character. Review the source table.')
-            chars[i] = dict(char, text=symbol)
+            chars[i] = dict(char, text=symbol, decoded_char_code=code)
     return chars
