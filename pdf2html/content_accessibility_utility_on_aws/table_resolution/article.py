@@ -189,6 +189,6 @@ def resolve_article_tables(source, page, blocks, existing, *, decorative_block_i
         top_row = tag.tr.find_all(['th', 'td'], recursive=False)
         rendered_columns = sum(int(cell.get('colspan', 1)) for cell in top_row)
         findings.append(dict(status='structured_needs_review', bbox=bbox,
-                             method=table['method'], rows=table['row_count'],
+                             method=table['method'], rows=len(tag.find_all('tr')),
                              columns=rendered_columns, caption=tag.caption.get_text()))
     return recovered, findings

@@ -7,7 +7,7 @@ from pdfplumber.utils import extract_words
 
 from .cell_text import OVERBARS, fold_overbars, render_cell
 from .header_policy import captioned_comparison, inferred_header_rows, validate_printed_header
-from .grouped_grid import repair_grouped_columns
+from .grouped_grid import repair_grouped_columns, repair_grouped_rows
 from .grouped_headers import grouped_header_plan
 from .multipart_headers import render_multipart_table
 from .printed_rules import PrintedHeader
@@ -84,6 +84,7 @@ def _render_lines(lines, assigned):
 def table_html(table, characters, page_number, header_rows=None, row_headers=False, *, printed_header=False):
     groups = assign_characters(table, characters)
     wrapped = {}
+    split_records = False
     multipart = table.get('multipart_layout')
     if multipart:
         for key, cuts in table['multipart_line_cuts'].items():
@@ -99,6 +100,11 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
         if corrected is not table:
             table = corrected
             groups = assign_characters(table, characters)
+        corrected = repair_grouped_rows(table, groups)
+        if corrected is not table:
+            table = corrected
+            split_records = True
+            groups = assign_characters(table, characters)
         table, wrapped = repair_wrapped_rows(table, groups)
         if wrapped:
             groups = assign_characters(table, characters)
@@ -112,8 +118,10 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
     cells = sorted(table['cells'], key=lambda c: (c['row'], c['column']))
     printed = printed_header if isinstance(printed_header, PrintedHeader) else None
     comparison = bool(printed and captioned_comparison(cells, values, printed.caption))
-    grouping = grouped_header_plan(table, cells, values, printed)
+    grouping = grouped_header_plan(table, cells, values, printed, verified_record_rows=split_records)
     infer_headers = header_rows is None
+    if infer_headers and split_records and grouping is None:
+        raise ValueError('The split records could not be associated with their group labels.')
     if infer_headers:
         if printed_header:
             header_rows = validate_printed_header(table, cells, values, groups, wrapped=wrapped,
@@ -131,7 +139,7 @@ def table_html(table, characters, page_number, header_rows=None, row_headers=Fal
         grouping = None
     if row_headers is None:
         first = next((c for c in columns if c['column'] == 0 and c['column_span'] == 1), None)
-        row_headers = bool(first and (comparison or values[first['id']].strip().casefold() in
+        row_headers = bool(not grouping and first and (comparison or values[first['id']].strip().casefold() in
                                       {'gene', 'compound', 'name', 'identifier', 'id'}))
     row_labels = [c for c in cells if row_headers and c['row'] >= header_rows
                   and c['column'] == 0 and c['column_span'] == 1]

@@ -1,7 +1,12 @@
-"""Recover missing interior dividers in a simple ruled, grouped comparison table."""
+"""Recover missing row and column dividers in a ruled table with repeated groups."""
+from bisect import bisect_left, bisect_right
 from statistics import median
 
+from .cell_text import render_cell
+from .grouped_headers import numeric_field
+from .header_policy import COMPARISON_AXES
 from .table_structure import structure_from_cells
+from .wrapped_rows import physical_lines
 
 
 def _fields(chars, gap):
@@ -51,6 +56,19 @@ def _verified_cuts(column):
     return [(left[1] + right[0]) / 2 for left, right in zip(extent, extent[1:])]
 
 
+def _rectangular_grid(table, xs, ys):
+    width, height = len(xs) - 1, len(ys) - 1
+    if width * height > 65536:
+        return table
+    boxes = [(left, top, right, bottom) for top, bottom in zip(ys, ys[1:])
+             for left, right in zip(xs, xs[1:])]
+    grid = structure_from_cells(boxes, table['method'])
+    if grid['row_count'] != height or grid['column_count'] != width:
+        return table
+    return dict(table, row_count=height, column_count=width, x_boundaries=grid['x_boundaries'],
+                y_boundaries=grid['y_boundaries'], cells=grid['cells'])
+
+
 def repair_grouped_columns(table, groups):
     """Refine an independently captioned and ruled grid; require repeated native gutters.
 
@@ -78,12 +96,83 @@ def repair_grouped_columns(table, groups):
         if verified is None:
             return table  # Inconsistent body support for a separated header.
         cuts.extend(verified)
-    if not cuts or table['row_count'] * (width + len(cuts)) > 65536:
+    if not cuts:
         return table
-    xs = sorted(table['x_boundaries'] + cuts)
-    ys = table['y_boundaries']
-    boxes = [(left, top, right, bottom) for top, bottom in zip(ys, ys[1:])
-             for left, right in zip(xs, xs[1:])]
-    grid = structure_from_cells(boxes, table['method'])
-    return dict(table, column_count=grid['column_count'], x_boundaries=grid['x_boundaries'],
-                cells=grid['cells'])
+    return _rectangular_grid(table, sorted(table['x_boundaries'] + cuts), table['y_boundaries'])
+
+
+def _record_cuts(row, groups, size):
+    """Prove that aligned lines within one detector row are separate records."""
+    group, identifiers = [physical_lines(groups[cell['id']], size) for cell in row[:2]]
+    if len(group) != 1 or len(identifiers) < 2:
+        return None
+    names = tuple(line.text for line in identifiers)
+    if len(set(names)) != len(names) or any(not name.isalnum() or not name[0].isalpha() for name in names):
+        return None
+    if abs(group[0].baseline - identifiers[0].baseline) > .35 * size:
+        return None
+
+    # An identifier and at least two populated numeric columns must agree on
+    # every record baseline. A sparse column is assigned only where it has ink.
+    fields = [group, identifiers, *(physical_lines(groups[cell['id']], size) for cell in row[2:])]
+    baselines = [line.baseline for line in identifiers]
+    tolerance = .35 * size
+    records = [[] for _ in identifiers]
+    numeric_columns = set()
+    for column, lines in enumerate(fields):
+        if not lines and any(c['text'].strip() for c in groups[row[column]['id']]):
+            return None  # Nonempty ink that cannot be placed counts as ambiguity.
+        previous = -1
+        for line in lines:
+            index = bisect_left(baselines, line.baseline - tolerance)
+            stop = bisect_right(baselines, line.baseline + tolerance)
+            if stop - index != 1 or index <= previous:
+                return None
+            previous = index
+            records[index].extend(c for c in line.chars if c['text'].strip())
+        if column >= 2 and len(lines) == len(records) and all(numeric_field(line.text) for line in lines):
+            numeric_columns.add(column)
+    cuts = []
+    for above, below in zip(records, records[1:]):
+        last = max(c['bottom'] for c in above)
+        first = min(c['top'] for c in below)
+        if last >= first:
+            return None
+        cuts.append((last + first) / 2)
+    return group[0].text, names, numeric_columns, cuts
+
+
+def repair_grouped_rows(table, groups):
+    """Split stacked records only when the same identifier sequence repeats across groups."""
+    width, height = table['column_count'], table['row_count']
+    cells = sorted(table['cells'], key=lambda cell: (cell['row'], cell['column']))
+    if (width < 4 or height < 3 or len(cells) != width * height
+            or any((c['row'], c['column']) != divmod(i, width) or
+                   c['row_span'] != 1 or c['column_span'] != 1 for i, c in enumerate(cells))):
+        return table
+    axis = ' '.join(render_cell(groups[cells[0]['id']])[0].casefold().split())
+    if axis not in COMPARISON_AXES:
+        return table
+    sizes = [c['size'] for cell in cells[width:] for c in groups[cell['id']] if c['text'].strip()]
+    if not sizes:
+        return table
+    size = median(sizes)
+    names = set()
+    pattern = None
+    numeric_columns = set(range(2, width))
+    ys = list(table['y_boundaries'][:2])  # Preserve the original header and all existing group boundaries.
+    for r in range(1, height):
+        evidence = _record_cuts(cells[r * width:(r + 1) * width], groups, size)
+        if evidence is None:
+            return table
+        name, identifiers, numeric, cuts = evidence
+        if name in names or not name[:1].isalpha() or (pattern is not None and identifiers != pattern):
+            return table
+        names.add(name)
+        pattern = identifiers
+        numeric_columns.intersection_update(numeric)
+        end = table['y_boundaries'][r + 1]
+        if len(numeric_columns) < 2 or not ys[-1] < cuts[0] <= cuts[-1] < end:
+            return table
+        ys.extend([*cuts, end])
+    return _rectangular_grid(table, table['x_boundaries'], ys)

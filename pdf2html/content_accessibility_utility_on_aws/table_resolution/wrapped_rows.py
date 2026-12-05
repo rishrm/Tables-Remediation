@@ -22,7 +22,7 @@ def _baseline(char):
     return char['bottom'] - .2 * char['size']
 
 
-def _physical_lines(chars, size):
+def physical_lines(chars, size):
     """Find body baselines before attaching smaller scripts to their nearest line."""
     ink = [ch for ch in chars if ch['text'].strip()]
     if not ink or any(not ch['upright'] for ch in ink):
@@ -85,7 +85,7 @@ def repair_wrapped_rows(table, groups):
     rows = []
     anchors = []
     for start in range(width, len(cells), width):
-        row = [_physical_lines(groups[cell['id']], size) for cell in cells[start:start + width]]
+        row = [physical_lines(groups[cell['id']], size) for cell in cells[start:start + width]]
         if not all(row):
             return unchanged
         values = _value_anchors(row[1:], size)

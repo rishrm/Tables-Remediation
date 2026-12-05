@@ -19,12 +19,16 @@ def _text(text):
 _NUMBER = re.compile(r'[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\(\d+\))?(?:[eE][+−-]?\d+)?')
 
 
-def grouped_header_plan(table, cells, values, printed):
+def numeric_field(text):
+    return bool(_NUMBER.fullmatch(text))
+
+
+def grouped_header_plan(table, cells, values, printed, *, verified_record_rows=False):
     """Return IDs of verified group and row headers in an independently ruled grid.
 
-    The corner is blank, the first body column names each group once, and the
-    numbered caption independently identifies the groups. The same physical
-    values may occur in different records; associations always use cell IDs.
+    Each group appears once in the first body column. Evidence comes from the
+    caption or a labeled group axis with independently verified record rows.
+    Repeated values in different records retain their own cell IDs.
     """
     if not printed or printed.overlaps_artwork:
         return None
@@ -37,9 +41,11 @@ def grouped_header_plan(table, cells, values, printed):
         return None
     rows = [cells[i:i + width] for i in range(0, len(cells), width)]
     labels = [_text(values[cell['id']]) for cell in rows[0]]
-    if labels[0] or any(not label or not label[0].isalpha() for label in labels[1:]):
+    if bool(labels[0]) != verified_record_rows:
         return None
-    if len(set(labels[1:])) != width - 1:
+    if any(not label or not label[0].isalpha() for label in labels[1:]):
+        return None
+    if len(set(labels)) != width:
         return None
 
     records = [[_text(values[cell['id']]) for cell in row] for row in rows[1:]]
@@ -50,9 +56,10 @@ def grouped_header_plan(table, cells, values, printed):
     names = [records[start - 1][0] for start in starts]
     caption = _text(printed.caption)
     if (any(len(span) < 2 for span in spans) or len(set(names)) != len(names)
-            or any(not name[0].isalpha() or
-                   not re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', caption)
-                   for name in names)):
+            or any(not name[0].isalpha() for name in names)):
+        return None
+    if not verified_record_rows and any(
+            not re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', caption) for name in names):
         return None
 
     # A populated nominal field identifies each record beneath the group label.
@@ -69,7 +76,7 @@ def grouped_header_plan(table, cells, values, printed):
                    for span in repeated):
             return None
         identifiers = (1, 2)
-    if not any(all(_NUMBER.fullmatch(rec[c]) for rec in records)
+    if not any(all(numeric_field(rec[c]) for rec in records)
                for c in range(identifiers[-1] + 1, width)):
         return None
 
